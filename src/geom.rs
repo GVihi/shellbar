@@ -23,6 +23,11 @@ impl Rect {
         self.b - self.t
     }
 
+    /// The same rectangle moved `dy` pixels down (negative = up).
+    pub fn shifted(&self, dy: f32) -> Rect {
+        Rect::new(self.l, self.t + dy, self.r, self.b + dy)
+    }
+
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.l && x < self.r && y >= self.t && y < self.b
     }

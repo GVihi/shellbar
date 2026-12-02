@@ -24,8 +24,9 @@ replace Explorer as the shell.
 | Stop it | right-click the bar -> **Quit ShellBar**, or `scripts\stop.ps1` |
 
 Controls: left-click a task button to focus it (click again to minimise, click when minimised to restore),
-middle-click closes that window, left-click `>_` or right-click anywhere opens the menu, left-click a
-CPU/RAM/battery chip opens Task Manager.
+middle-click closes that window, left-click `>_` opens the start menu (the app list; click an app to launch it,
+Esc or clicking away closes it), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
+left-click a CPU/RAM/battery chip opens Task Manager.
 
 Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds have no console.
 
@@ -54,6 +55,9 @@ src/gfx.rs              Direct2D / DirectWrite / WIC plumbing and drawing helper
 src/anim.rs             springs and easing
 src/stats.rs            CPU / RAM / battery sampling
 src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an edge
+src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
+src/render_menu.rs      the popup's Neon scene
+src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
 src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it
 src/tasks.rs            which windows get a button (+ titles and icons)
 src/geom.rs, util.rs    Rect, DPI scaling, file logger
@@ -86,7 +90,7 @@ in software rendering too.
 - **GPU vs software.** Direct2D uses the GPU when it can and falls back to software on its own. In a VM you
   will usually get software rendering; that is fine for a 44px bar.
 - **Primary monitor only** for now (`appbar::set_position`). Multi-monitor means one bar window per monitor.
-- The right-click menu is still the stock Windows menu (light, not themed).
+- The right-click menu is still the stock Windows menu (light, not themed). The start menu popup is themed.
 
 ## Running it as the real shell (later, VM only)
 
