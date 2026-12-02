@@ -7,6 +7,7 @@
 
 mod anim;
 mod appbar;
+mod apps;
 mod bar;
 mod geom;
 mod gfx;
@@ -18,6 +19,7 @@ mod theme;
 mod util;
 
 use appbar::Edge;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -25,6 +27,13 @@ use windows::Win32::UI::HiDpi::{
 fn main() {
     // A shell has no console, so write panics to %TEMP%\shellbar.log where you can find them.
     std::panic::set_hook(Box::new(|info| util::log(&format!("panic: {info}"))));
+
+    // Dev helper: `shellbar.exe --list-apps` prints the start menu's app list and exits, so the
+    // enumeration can be checked without the bar (debug builds keep a console for this).
+    if std::env::args().any(|arg| arg == "--list-apps") {
+        list_apps();
+        return;
+    }
 
     let edge = parse_edge();
 
@@ -54,4 +63,17 @@ fn parse_edge() -> Edge {
         }
     }
     Edge::Top
+}
+
+/// Print every entry of `shell:AppsFolder` as `name<TAB>id`, then the total.
+fn list_apps() {
+    unsafe {
+        // The bar initialises COM through Gfx; here no window exists yet, so do it ourselves.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let apps = apps::list();
+    for app in &apps {
+        println!("{}\t{}", app.name, app.id);
+    }
+    println!("{} apps", apps.len());
 }

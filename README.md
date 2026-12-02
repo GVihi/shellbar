@@ -54,6 +54,7 @@ src/gfx.rs              Direct2D / DirectWrite / WIC plumbing and drawing helper
 src/anim.rs             springs and easing
 src/stats.rs            CPU / RAM / battery sampling
 src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an edge
+src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it
 src/tasks.rs            which windows get a button (+ titles and icons)
 src/geom.rs, util.rs    Rect, DPI scaling, file logger
 scripts/                build / run / stop / install-shell / restore-shell
