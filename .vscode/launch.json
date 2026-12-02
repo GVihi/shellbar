@@ -1,0 +1,27 @@
+{
+    // F5 debugging uses the Visual Studio debugger engine from the "C/C++" extension (ms-vscode.cpptools),
+    // which understands the .pdb files MSVC-targeted Rust produces.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug shellbar (top edge)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/debug/shellbar.exe",
+            "args": ["--edge", "top"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "build (stopping old instance)"
+        },
+        {
+            "name": "Debug shellbar (bottom edge)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/debug/shellbar.exe",
+            "args": ["--edge", "bottom"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "build (stopping old instance)"
+        }
+    ]
+}

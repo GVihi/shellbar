@@ -1,0 +1,52 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "stop shellbar",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/stop.ps1"],
+            "presentation": { "reveal": "silent", "panel": "shared" },
+            "problemMatcher": []
+        },
+        {
+            "label": "cargo build",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["build"],
+            "problemMatcher": "$rustc",
+            "group": { "kind": "build", "isDefault": true }
+        },
+        {
+            "label": "cargo build (release)",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["build", "--release"],
+            "problemMatcher": "$rustc",
+            "group": "build"
+        },
+        {
+            "label": "cargo clippy",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["clippy", "--all-targets"],
+            "problemMatcher": "$rustc",
+            "group": "build"
+        },
+        {
+            // Used by the debug launch config: a running exe cannot be overwritten by the linker.
+            "label": "build (stopping old instance)",
+            "dependsOrder": "sequence",
+            "dependsOn": ["stop shellbar", "cargo build"],
+            "problemMatcher": []
+        },
+        {
+            "label": "run (top bar, alongside Explorer)",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/run.ps1", "-Edge", "top"],
+            "problemMatcher": "$rustc",
+            "group": "test"
+        }
+    ]
+}
