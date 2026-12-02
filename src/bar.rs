@@ -45,6 +45,7 @@ use crate::appbar::{self, Edge};
 use crate::gfx::Gfx;
 use crate::model::{Hit, Layout, Model};
 use crate::render;
+use crate::startmenu;
 use crate::stats::Sampler;
 use crate::tasks;
 use crate::theme;
@@ -57,6 +58,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const TICK_TIMER: usize = 1;
 const FRAME_TIMER: usize = 2;
 const REFRESH_TIMER: usize = 3;
+const WARM_TIMER: usize = 4;
 const FRAME_MS: u32 = 16;
 
 // Codes the shell hook sends in WPARAM (the "high bit" variants are the "rude"/flash ones).
@@ -235,6 +237,7 @@ pub fn run(edge: Edge) -> Result<()> {
             log("RegisterShellHookWindow failed; falling back to polling only");
         }
         SetTimer(Some(hwnd), TICK_TIMER, 1000, None);
+        SetTimer(Some(hwnd), WARM_TIMER, 2500, None);
         refresh(hwnd);
         request_frame(hwnd);
 
@@ -292,6 +295,12 @@ unsafe extern "system" fn wnd_proc(
                 REFRESH_TIMER => {
                     let _ = KillTimer(Some(hwnd), REFRESH_TIMER);
                     refresh(hwnd);
+                }
+                // One-shot, shortly after startup: read the app list now so the first click on
+                // the menu button doesn't pay for it.
+                WARM_TIMER => {
+                    let _ = KillTimer(Some(hwnd), WARM_TIMER);
+                    startmenu::warm_up();
                 }
                 _ => {}
             }
@@ -475,9 +484,9 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-/// Left click: menu button opens the menu, a task button focuses (or minimises) that window,
+/// Left click: menu button toggles the start menu, a task button focuses (or minimises) that window,
 /// a stats chip opens Task Manager. Middle click on a task closes it. Right click anywhere
-/// opens the menu.
+/// opens the small system menu (Task Manager, shells, Quit).
 unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     let (x, y) = mouse_position(lparam);
     let Some((hit, edge)) =
@@ -486,8 +495,15 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
         return;
     };
 
+    // The bar never takes focus, so the start menu can't notice clicks on it by itself: any click
+    // here dismisses it, except a left click on the menu button, which toggles it.
+    if !matches!((message, hit), (WM_LBUTTONUP, Hit::Menu)) {
+        startmenu::close();
+    }
+
     match (message, hit) {
-        (WM_LBUTTONUP, Hit::Menu) | (WM_RBUTTONUP, _) => show_menu(hwnd, edge),
+        (WM_LBUTTONUP, Hit::Menu) => startmenu::toggle(hwnd, edge),
+        (WM_RBUTTONUP, _) => show_menu(hwnd, edge),
         (WM_LBUTTONUP, Hit::Task(target)) => {
             toggle_window(target);
             // Focus changes land a moment later; look again shortly after.

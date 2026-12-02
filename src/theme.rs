@@ -56,5 +56,12 @@ pub const STAT_WIDTH: f32 = 98.0;
 pub const CLOCK_WIDTH: f32 = 128.0;
 pub const ICON_SIZE: f32 = 18.0;
 
+// Start menu popup (96-DPI pixels).
+pub const POPUP_WIDTH: f32 = 320.0;
+pub const POPUP_MAX_HEIGHT: f32 = 520.0;
+pub const POPUP_HEADER: f32 = 46.0;
+pub const POPUP_PAD: f32 = 10.0;
+pub const POPUP_ROW: f32 = 34.0;
+
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;
