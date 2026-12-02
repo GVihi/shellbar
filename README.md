@@ -1,0 +1,108 @@
+# ShellBar
+
+A custom Windows taskbar in Rust, drawn with Direct2D in a cyberpunk "Neon" style. It registers as an
+*appbar* (so maximised windows stop at its edge), lists open windows as animated buttons, shows live
+CPU / RAM / battery gauges and a clock, and runs **next to Explorer** while you develop. It can later
+replace Explorer as the shell.
+
+## Prerequisites
+
+- Rust (rustup) with the MSVC toolchain, plus MSVC Build Tools ("Desktop development with C++"). Already done.
+- VS Code with the extensions in `.vscode/extensions.json` (`rust-analyzer`, `ms-vscode.cpptools` for F5 debugging, `even-better-toml`).
+- PowerShell scripts may be blocked by the default execution policy. Either call them as
+  `powershell -ExecutionPolicy Bypass -File scripts\run.ps1`, or once run
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+## Everyday workflow
+
+| What | How |
+|---|---|
+| Build + run (debug, docked **top**, Explorer untouched) | `scripts\run.ps1` or task **run (top bar, alongside Explorer)** |
+| Debug with breakpoints | F5 (`Debug shellbar (top edge)`) |
+| Build only | `Ctrl+Shift+B` or `scripts\build.ps1` (`-Release` for optimised) |
+| Lint | task **cargo clippy** |
+| Stop it | right-click the bar -> **Quit ShellBar**, or `scripts\stop.ps1` |
+
+Controls: left-click a task button to focus it (click again to minimise, click when minimised to restore),
+middle-click closes that window, left-click `>_` or right-click anywhere opens the menu, left-click a
+CPU/RAM/battery chip opens Task Manager.
+
+Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds have no console.
+
+## What the bar shows
+
+- **Task buttons** keep their position: a window keeps its slot while it exists, new windows are appended,
+  closed ones shrink away. Focusing a window never reorders anything.
+- Focused window: cyan glow and a bright bar that grows along its bottom edge. Hover fades in a highlight.
+- An app that flashes for attention (taskbar flashing) pulses magenta until you focus it.
+- **CPU / RAM** chips with segmented gauges that fill smoothly and shift cyan -> yellow -> magenta as load rises.
+  A **BAT** chip appears only on machines with a battery (it shows CHG while charging).
+- Clock with weekday/date and a seconds line.
+- A neon strip on the desktop-facing edge that draws itself at startup and gets an occasional light sweep.
+
+## Layout
+
+```
+Cargo.toml              windows crate + Win32 feature flags, release profile
+.cargo/config.toml      static CRT (no VC++ redistributable needed)
+src/main.rs             entry point, DPI awareness, --edge argument
+src/bar.rs              window class, message loop, timers, input, frame loop
+src/model.rs            WHAT the bar is: slots (stable order), hover/focus, stats, animation state, layout
+src/render.rs           HOW it looks: the Neon scene (reads the model, draws through the canvas)
+src/theme.rs            colours and sizes - edit this to restyle
+src/gfx.rs              Direct2D / DirectWrite / WIC plumbing and drawing helpers (Canvas)
+src/anim.rs             springs and easing
+src/stats.rs            CPU / RAM / battery sampling
+src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an edge
+src/tasks.rs            which windows get a button (+ titles and icons)
+src/geom.rs, util.rs    Rect, DPI scaling, file logger
+scripts/                build / run / stop / install-shell / restore-shell
+.vscode/                rust-analyzer, tasks, debug configs
+```
+
+## How the animation works
+
+Nothing runs while the bar is idle. Anything that changes the picture (a window opens, the mouse moves
+over a button, focus changes) asks for frames; a ~60 fps timer then advances every animation and redraws,
+and **stops by itself once everything has settled**. A once-per-second tick refreshes the stats and clock.
+So the bar costs almost nothing at rest, and about one cheap frame per second.
+
+Movement uses springs (`anim::Spring`, slightly under-damped for a bit of snap); fades and hovers use
+exponential easing (`anim::approach`).
+
+## Restyling / adding a second theme
+
+The look is split on purpose: `theme.rs` (palette + sizes) and `render.rs` (shapes). A different style
+(for example clean/minimal glass) means a second `render` module that draws the same `Model` with the
+same `Canvas` helpers. The glow is faked with a few wide faint strokes (`Canvas::glow_geo`), so it works
+in software rendering too.
+
+## Things worth knowing
+
+- **Re-entrancy.** Win32 can call your window procedure from inside another Win32 call. State lives in a
+  `RefCell` in `bar.rs`; never hold its borrow across a call that can pump messages (see the comment at
+  the top of `bar.rs`).
+- **GPU vs software.** Direct2D uses the GPU when it can and falls back to software on its own. In a VM you
+  will usually get software rendering; that is fine for a 44px bar.
+- **Primary monitor only** for now (`appbar::set_position`). Multi-monitor means one bar window per monitor.
+- The right-click menu is still the stock Windows menu (light, not themed).
+
+## Running it as the real shell (later, VM only)
+
+Don't do this until the bar is solid. **Take a VM checkpoint first.**
+
+1. `scripts\install-shell.ps1` builds release, copies the exe to `%LOCALAPPDATA%\ShellBar`, and sets the
+   per-user `HKCU\...\Winlogon\Shell` value. Nothing machine-wide changes.
+2. Sign out and in. You'll get ShellBar with no desktop icons, no wallpaper, no tray and no Start menu. Explorer
+   was providing all of those.
+3. Recover with `Ctrl+Shift+Esc` -> *File -> Run new task* -> `powershell`, then
+   `scripts\restore-shell.ps1 -StartExplorer`. Or revert the checkpoint.
+
+## Suggested next steps
+
+1. A themed launcher/menu panel (custom Direct2D popup with a slide-in animation) instead of the stock menu
+2. Tooltips / hover cards with the full window title, per-window CPU, and media/volume info
+3. System tray (the hard part: host a `Shell_TrayWnd` window so `Shell_NotifyIcon` reaches you)
+4. Multi-monitor bars
+5. Transparency / acrylic backdrop via `DwmSetWindowAttribute`
+6. Window borders (DWM attributes), then the file manager

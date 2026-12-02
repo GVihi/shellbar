@@ -1,0 +1,572 @@
+//! The bar window: creation, message handling, timers and input. Drawing lives in `render.rs`,
+//! state and animation in `model.rs`, Direct2D plumbing in `gfx.rs`.
+//!
+//! All mutable state lives in one `State` in a thread-local. Win32 can call back into our window
+//! procedure while we are inside another Win32 call (for example `SendMessageTimeoutW` or
+//! `SetWindowPos` dispatch messages to us), so the rule is: never hold the state borrow across a
+//! Win32 call that can dispatch messages. Copy what you need out, drop the borrow, then call
+//! Win32. `with_state` uses `try_borrow_mut` so a violation degrades to "skipped" instead of a
+//! panic.
+//!
+//! **Frame loop:** nothing animates while the bar is idle. Anything that changes the picture
+//! calls `request_frame`, which starts a ~60 fps timer; each tick advances the animations and
+//! draws, and the timer stops by itself once everything has settled. A once-per-second tick
+//! refreshes the stats and clock.
+
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
+
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ValidateRect;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Shell::ABN_POSCHANGED;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
+    GetMessageW, IsIconic, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, SetTimer, ShowWindow,
+    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GA_ROOTOWNER, IDC_ARROW,
+    MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, MSG, SW_MINIMIZE, SW_RESTORE, TPM_BOTTOMALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+use crate::anim::ease_out_cubic;
+use crate::appbar::{self, Edge};
+use crate::gfx::Gfx;
+use crate::model::{Hit, Layout, Model};
+use crate::render;
+use crate::stats::Sampler;
+use crate::tasks;
+use crate::theme;
+use crate::util::{log, scale};
+
+/// Callback message the shell sends us about appbar events (e.g. another appbar moved).
+const WM_APPBAR: u32 = WM_USER + 1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+const TICK_TIMER: usize = 1;
+const FRAME_TIMER: usize = 2;
+const REFRESH_TIMER: usize = 3;
+const FRAME_MS: u32 = 16;
+
+// Codes the shell hook sends in WPARAM (the "high bit" variants are the "rude"/flash ones).
+const HSHELL_WINDOWACTIVATED: u32 = 4;
+const HSHELL_REDRAW: u32 = 6;
+const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
+const HSHELL_FLASH: u32 = 0x8006;
+
+const ID_TASK_MANAGER: usize = 1;
+const ID_COMMAND_PROMPT: usize = 2;
+const ID_POWERSHELL: usize = 3;
+const ID_QUIT: usize = 100;
+
+/// Message id from `RegisterWindowMessage("SHELLHOOK")`. It is only known at runtime, so it
+/// can't be a `match` arm - an atomic lets the window procedure read it without touching `State`.
+static SHELL_HOOK_MESSAGE: AtomicU32 = AtomicU32::new(0);
+
+// ---------------------------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------------------------
+
+struct State {
+    edge: Edge,
+    gfx: Gfx,
+    model: Model,
+    sampler: Sampler,
+    width: f32,
+    height: f32,
+    start: Instant,
+    last_frame: Instant,
+    frame_timer: bool,
+    tracking_mouse: bool,
+    tick: u32,
+    draw_error_logged: bool,
+}
+
+impl State {
+    fn new(edge: Edge, dpi: u32) -> Result<State> {
+        let mut sampler = Sampler::new();
+        let mut model = Model::new(dpi);
+        model.stats = sampler.sample();
+        Ok(State {
+            edge,
+            gfx: Gfx::new(dpi)?,
+            model,
+            sampler,
+            width: 0.0,
+            height: 0.0,
+            start: Instant::now(),
+            last_frame: Instant::now(),
+            frame_timer: false,
+            tracking_mouse: false,
+            tick: 0,
+            draw_error_logged: false,
+        })
+    }
+
+    fn layout(&self) -> Layout {
+        Layout::compute(
+            self.width,
+            self.height,
+            self.model.dpi,
+            self.model.stats.battery.is_some(),
+        )
+    }
+
+    /// Advance animations by the real time since the last frame. `true` = keep the timer running.
+    fn step(&mut self) -> bool {
+        let now = Instant::now();
+        // Clamp so a stall (window drag, sleep) doesn't turn into one giant animation jump.
+        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
+        self.last_frame = now;
+        let seconds = now.duration_since(self.start).as_secs_f32();
+        let layout = self.layout();
+        self.model.update(dt, seconds, &layout)
+    }
+
+    unsafe fn paint(&mut self, hwnd: HWND) {
+        if self.width < 1.0 || self.height < 1.0 {
+            return;
+        }
+        let layout = self.layout();
+        let live: Vec<isize> = self
+            .model
+            .slots
+            .iter()
+            .map(|slot| slot.hwnd.0 as isize)
+            .collect();
+        self.gfx.prune_icons(&live);
+
+        let (width, height, edge) = (self.width, self.height, self.edge);
+        let master = ease_out_cubic(self.model.intro);
+        let model = &self.model;
+        let result = self.gfx.frame(
+            hwnd,
+            width as u32,
+            height as u32,
+            master,
+            layout.scale,
+            |canvas| unsafe { render::draw(canvas, model, &layout, edge, width, height) },
+        );
+        if let Err(error) = result {
+            if !self.draw_error_logged {
+                self.draw_error_logged = true;
+                log(&format!("draw failed: {error}"));
+            }
+        }
+    }
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Run `f` on the state, or return `None` if there is no state yet / it is already borrowed.
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|cell| {
+        let mut guard = cell.try_borrow_mut().ok()?;
+        let state = guard.as_mut()?;
+        Some(f(state))
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------------------------
+
+pub fn run(edge: Edge) -> Result<()> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(PCWSTR::null())?.into();
+
+        let class_name = w!("ShellBarWindow");
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(Error::from_thread());
+        }
+
+        // Tool window: no taskbar button for ourselves. No-activate: clicking the bar must not
+        // steal focus from the app you are working in.
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            class_name,
+            w!("ShellBar"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+
+        // State is created after the window because the DPI is only known once the window exists.
+        // Messages sent during creation find no state and fall through to DefWindowProc.
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        SHELL_HOOK_MESSAGE.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
+        let state = State::new(edge, dpi)?;
+        STATE.with(|cell| *cell.borrow_mut() = Some(state));
+
+        if !appbar::register(hwnd, WM_APPBAR) {
+            log("appbar registration failed; continuing without reserving screen space");
+        }
+        position(hwnd);
+
+        // The shell hook tells us about window create/destroy/activate/flash events.
+        if !RegisterShellHookWindow(hwnd).as_bool() {
+            log("RegisterShellHookWindow failed; falling back to polling only");
+        }
+        SetTimer(Some(hwnd), TICK_TIMER, 1000, None);
+        refresh(hwnd);
+        request_frame(hwnd);
+
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Window procedure
+// ---------------------------------------------------------------------------------------------
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let hook_message = SHELL_HOOK_MESSAGE.load(Ordering::Relaxed);
+    if hook_message != 0 && message == hook_message {
+        on_shell_hook(hwnd, wparam.0 as u32, HWND(lparam.0 as *mut c_void));
+        return LRESULT(0);
+    }
+
+    match message {
+        WM_PAINT => {
+            with_state(|state| state.paint(hwnd));
+            let _ = ValidateRect(Some(hwnd), None);
+            LRESULT(0)
+        }
+        // We paint the whole client area ourselves; skipping the erase avoids flicker.
+        WM_ERASEBKGND => LRESULT(1),
+        // Clicking the bar must not activate it.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_SIZE => {
+            let width = (lparam.0 & 0xFFFF) as u32;
+            let height = ((lparam.0 >> 16) & 0xFFFF) as u32;
+            with_state(|state| {
+                state.width = width as f32;
+                state.height = height as f32;
+                state.gfx.resize(width, height);
+                state.model.dirty = true;
+            });
+            request_frame(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            match wparam.0 {
+                TICK_TIMER => on_tick(hwnd),
+                FRAME_TIMER => on_frame(hwnd),
+                REFRESH_TIMER => {
+                    let _ = KillTimer(Some(hwnd), REFRESH_TIMER);
+                    refresh(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            on_mouse_move(hwnd, lparam);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with_state(|state| {
+                state.tracking_mouse = false;
+                state.model.hover = Hit::None;
+            });
+            request_frame(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
+            on_mouse_up(hwnd, message, lparam);
+            LRESULT(0)
+        }
+        WM_APPBAR => {
+            if wparam.0 as u32 == ABN_POSCHANGED {
+                position(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            position(hwnd);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let dpi = (wparam.0 & 0xFFFF) as u32;
+            with_state(|state| {
+                state.model.set_dpi(dpi);
+                if let Err(error) = state.gfx.set_dpi(dpi) {
+                    log(&format!("font rebuild failed: {error}"));
+                }
+            });
+            position(hwnd);
+            request_frame(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            let _ = KillTimer(Some(hwnd), TICK_TIMER);
+            let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            let _ = DeregisterShellHookWindow(hwnd);
+            appbar::unregister(hwnd);
+            // Dropping the state releases all Direct2D/DirectWrite objects.
+            STATE.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    slot.take();
+                }
+            });
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Frames and timers
+// ---------------------------------------------------------------------------------------------
+
+/// Make sure frames are being produced. Cheap to call repeatedly.
+unsafe fn request_frame(hwnd: HWND) {
+    let start_timer = with_state(|state| {
+        let first = !state.frame_timer;
+        state.frame_timer = true;
+        if first {
+            state.last_frame = Instant::now();
+        }
+        first
+    })
+    .unwrap_or(false);
+    if start_timer {
+        SetTimer(Some(hwnd), FRAME_TIMER, FRAME_MS, None);
+    }
+}
+
+unsafe fn on_frame(hwnd: HWND) {
+    let keep_going = with_state(|state| state.step()).unwrap_or(false);
+    with_state(|state| state.paint(hwnd));
+    if !keep_going {
+        let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+        with_state(|state| state.frame_timer = false);
+    }
+}
+
+/// Once a second: new stats and a repaint for the clock; every fifth tick also re-poll the
+/// window list in case a shell-hook notification was missed.
+unsafe fn on_tick(hwnd: HWND) {
+    let poll = with_state(|state| {
+        let had_battery = state.model.stats.battery.is_some();
+        state.model.stats = state.sampler.sample();
+        if had_battery != state.model.stats.battery.is_some() {
+            state.model.dirty = true;
+        }
+        state.tick = state.tick.wrapping_add(1);
+        state.tick % 5 == 0
+    })
+    .unwrap_or(false);
+
+    if poll {
+        refresh(hwnd);
+    }
+    request_frame(hwnd);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Behaviour
+// ---------------------------------------------------------------------------------------------
+
+unsafe fn position(hwnd: HWND) {
+    // Copy out of the state first: SetWindowPos re-enters the window procedure (WM_SIZE).
+    if let Some((edge, height)) =
+        with_state(|state| (state.edge, scale(theme::BAR_HEIGHT, state.model.dpi)))
+    {
+        appbar::set_position(hwnd, edge, height);
+    }
+}
+
+/// Re-read the window list and focus. The model decides whether anything changed.
+unsafe fn refresh(hwnd: HWND) {
+    // Enumerating sends messages to other windows, so do it with no borrow held.
+    let tasks = tasks::list(hwnd);
+    let foreground = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
+
+    let changed = with_state(|state| state.model.sync(&tasks, foreground)).unwrap_or(false);
+    if changed {
+        request_frame(hwnd);
+    }
+}
+
+unsafe fn on_shell_hook(hwnd: HWND, code: u32, target: HWND) {
+    match code {
+        HSHELL_FLASH => {
+            with_state(|state| state.model.set_flash(target, true));
+        }
+        HSHELL_REDRAW | HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
+            with_state(|state| state.model.set_flash(target, false));
+        }
+        _ => {}
+    }
+    refresh(hwnd);
+    request_frame(hwnd);
+}
+
+/// Client coordinates are two signed 16-bit values packed into LPARAM.
+fn mouse_position(lparam: LPARAM) -> (f32, f32) {
+    let x = (lparam.0 & 0xFFFF) as u16 as i16;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16;
+    (f32::from(x), f32::from(y))
+}
+
+unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
+    let (x, y) = mouse_position(lparam);
+    let (changed, start_tracking) = with_state(|state| {
+        let hit = state.model.hit_test(&state.layout(), x, y);
+        let changed = state.model.hover != hit;
+        state.model.hover = hit;
+        let start_tracking = !state.tracking_mouse;
+        state.tracking_mouse = true;
+        (changed, start_tracking)
+    })
+    .unwrap_or((false, false));
+
+    // Ask Windows to send WM_MOUSELEAVE when the pointer leaves, so hover effects can fade out.
+    if start_tracking {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        let _ = TrackMouseEvent(&mut track);
+    }
+    if changed {
+        request_frame(hwnd);
+    }
+}
+
+/// Left click: menu button opens the menu, a task button focuses (or minimises) that window,
+/// a stats chip opens Task Manager. Middle click on a task closes it. Right click anywhere
+/// opens the menu.
+unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
+    let (x, y) = mouse_position(lparam);
+    let Some((hit, edge)) =
+        with_state(|state| (state.model.hit_test(&state.layout(), x, y), state.edge))
+    else {
+        return;
+    };
+
+    match (message, hit) {
+        (WM_LBUTTONUP, Hit::Menu) | (WM_RBUTTONUP, _) => show_menu(hwnd, edge),
+        (WM_LBUTTONUP, Hit::Task(target)) => {
+            toggle_window(target);
+            // Focus changes land a moment later; look again shortly after.
+            SetTimer(Some(hwnd), REFRESH_TIMER, 150, None);
+        }
+        (WM_MBUTTONUP, Hit::Task(target)) => {
+            let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
+            SetTimer(Some(hwnd), REFRESH_TIMER, 300, None);
+        }
+        (WM_LBUTTONUP, Hit::Stats) => launch("taskmgr.exe", false),
+        _ => {}
+    }
+}
+
+/// Taskbar semantics: restore if minimised, minimise if already focused, otherwise focus.
+unsafe fn toggle_window(target: HWND) {
+    if IsIconic(target).as_bool() {
+        let _ = ShowWindow(target, SW_RESTORE);
+        let _ = SetForegroundWindow(target);
+    } else if GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == target {
+        let _ = ShowWindow(target, SW_MINIMIZE);
+    } else {
+        let _ = SetForegroundWindow(target);
+    }
+}
+
+unsafe fn show_menu(hwnd: HWND, edge: Edge) {
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+    for (id, label) in [
+        (ID_TASK_MANAGER, w!("Task Manager")),
+        (ID_COMMAND_PROMPT, w!("Command Prompt")),
+        (ID_POWERSHELL, w!("PowerShell")),
+    ] {
+        let _ = AppendMenuW(menu, MF_STRING, id, label);
+    }
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit ShellBar"));
+
+    let mut cursor = POINT::default();
+    let _ = GetCursorPos(&mut cursor);
+
+    // Required, or the menu does not close when you click somewhere else.
+    let _ = SetForegroundWindow(hwnd);
+    let align = if edge == Edge::Bottom {
+        TPM_BOTTOMALIGN
+    } else {
+        TPM_TOPALIGN
+    };
+    let chosen = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | align,
+        cursor.x,
+        cursor.y,
+        None,
+        hwnd,
+        None,
+    );
+    let _ = DestroyMenu(menu);
+
+    match chosen.0 as usize {
+        ID_TASK_MANAGER => launch("taskmgr.exe", false),
+        ID_COMMAND_PROMPT => launch("cmd.exe", true),
+        ID_POWERSHELL => launch("powershell.exe", true),
+        ID_QUIT => {
+            let _ = DestroyWindow(hwnd);
+        }
+        _ => {}
+    }
+}
+
+fn launch(program: &str, own_console: bool) {
+    let mut command = Command::new(program);
+    if own_console {
+        // CREATE_NEW_CONSOLE: console programs get their own window instead of inheriting ours.
+        command.creation_flags(0x0000_0010);
+    }
+    if let Err(error) = command.spawn() {
+        log(&format!("failed to start {program}: {error}"));
+    }
+}

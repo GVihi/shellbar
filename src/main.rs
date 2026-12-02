@@ -1,0 +1,57 @@
+// In debug builds keep the console so `println!`/panics are visible while developing.
+// Release builds are a pure GUI process (no console window) - which is what you want as a shell.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Almost everything here is a thin `unsafe fn` over Win32; per-function `# Safety` sections
+// would be noise for a binary crate.
+#![allow(clippy::missing_safety_doc)]
+
+mod anim;
+mod appbar;
+mod bar;
+mod geom;
+mod gfx;
+mod model;
+mod render;
+mod stats;
+mod tasks;
+mod theme;
+mod util;
+
+use appbar::Edge;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+
+fn main() {
+    // A shell has no console, so write panics to %TEMP%\shellbar.log where you can find them.
+    std::panic::set_hook(Box::new(|info| util::log(&format!("panic: {info}"))));
+
+    let edge = parse_edge();
+
+    // Must happen before any window exists, otherwise Windows bitmap-scales us on high-DPI displays.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    if let Err(error) = bar::run(edge) {
+        util::log(&format!("shellbar failed: {error}"));
+        eprintln!("shellbar failed: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// `shellbar.exe --edge top|bottom`. Defaults to `top` so it doesn't fight Explorer's own taskbar
+/// (which sits at the bottom) while you develop. Use `bottom` once ShellBar is the shell.
+fn parse_edge() -> Edge {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--edge" {
+            match args.next().as_deref() {
+                Some("top") => return Edge::Top,
+                Some("bottom") => return Edge::Bottom,
+                other => eprintln!("unknown --edge value {other:?}; using top"),
+            }
+        }
+    }
+    Edge::Top
+}
