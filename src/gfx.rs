@@ -11,7 +11,7 @@
 //! Direct2D picks GPU rendering when it can and falls back to a software rasteriser on its own
 //! (which is what you will get in most VMs). For a 44px bar both are fast enough.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use windows::core::{w, IUnknown, Result, BOOL, PCWSTR};
@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
@@ -53,6 +54,10 @@ struct IconEntry {
     bitmap: Option<ID2D1Bitmap>,
 }
 
+/// How many app icons may be fetched from the shell in one frame. Fetching can take a few
+/// milliseconds each, so a long list fills in over a handful of frames instead of freezing one.
+const APP_ICON_LOADS_PER_FRAME: u32 = 3;
+
 pub struct Gfx {
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
@@ -62,6 +67,13 @@ pub struct Gfx {
     fonts: Fonts,
     /// Icon bitmaps keyed by window handle; re-made when the window's HICON changes.
     icons: RefCell<HashMap<isize, IconEntry>>,
+    /// App icons (start menu) keyed by app id. `None` means "asked, the app has no icon", so we
+    /// don't ask again. Device-dependent, so it is emptied together with the render target.
+    app_icons: RefCell<HashMap<String, Option<ID2D1Bitmap>>>,
+    /// App icon loads still allowed in the current frame.
+    app_icon_budget: Cell<u32>,
+    /// Set when the last frame skipped an icon because the budget ran out: draw again soon.
+    app_icons_pending: Cell<bool>,
 }
 
 impl Gfx {
@@ -93,8 +105,17 @@ impl Gfx {
                 target: None,
                 fonts,
                 icons: RefCell::new(HashMap::new()),
+                app_icons: RefCell::new(HashMap::new()),
+                app_icon_budget: Cell::new(APP_ICON_LOADS_PER_FRAME),
+                app_icons_pending: Cell::new(false),
             })
         }
+    }
+
+    /// True if the last frame left some app icons unloaded (see `APP_ICON_LOADS_PER_FRAME`). The
+    /// caller should keep its frame timer running so the next frame loads more.
+    pub fn app_icons_pending(&self) -> bool {
+        self.app_icons_pending.get()
     }
 
     pub fn set_dpi(&mut self, dpi: u32) -> Result<()> {
@@ -132,10 +153,14 @@ impl Gfx {
         if self.target.is_none() {
             self.target = Some(self.create_target(hwnd, width, height)?);
             self.icons.get_mut().clear();
+            self.app_icons.get_mut().clear();
         }
         let Some(target) = self.target.as_ref() else {
             return Ok(());
         };
+
+        self.app_icon_budget.set(APP_ICON_LOADS_PER_FRAME);
+        self.app_icons_pending.set(false);
 
         let canvas = Canvas {
             rt: &target.rt,
@@ -145,6 +170,9 @@ impl Gfx {
             d2d: &self.d2d,
             wic: &self.wic,
             icons: &self.icons,
+            app_icons: &self.app_icons,
+            app_icon_budget: &self.app_icon_budget,
+            app_icons_pending: &self.app_icons_pending,
             fonts: &self.fonts,
             master,
             scale,
@@ -307,6 +335,9 @@ pub struct Canvas<'a> {
     d2d: &'a ID2D1Factory,
     wic: &'a IWICImagingFactory,
     icons: &'a RefCell<HashMap<isize, IconEntry>>,
+    app_icons: &'a RefCell<HashMap<String, Option<ID2D1Bitmap>>>,
+    app_icon_budget: &'a Cell<u32>,
+    app_icons_pending: &'a Cell<bool>,
     pub fonts: &'a Fonts,
     /// Global opacity multiplier applied to everything drawn.
     master: f32,
@@ -494,12 +525,73 @@ impl Canvas<'_> {
         }
     }
 
+    /// Draw an app's icon into `dest`. `key` identifies the app (its id); `load` is only called
+    /// when the icon is not cached yet and returns a GDI bitmap that this function takes over
+    /// (it deletes it after converting).
+    ///
+    /// Returns `false` when nothing was drawn - the icon is still waiting for its turn (loads are
+    /// rationed per frame), or the app has none - so the caller can draw a fallback. When icons
+    /// are still waiting, `Gfx::app_icons_pending` turns true.
+    pub unsafe fn app_icon(
+        &self,
+        key: &str,
+        dest: Rect,
+        opacity: f32,
+        load: impl FnOnce() -> Option<HBITMAP>,
+    ) -> bool {
+        let known = self.app_icons.borrow().contains_key(key);
+        if !known {
+            let budget = self.app_icon_budget.get();
+            if budget == 0 {
+                self.app_icons_pending.set(true);
+                return false;
+            }
+            self.app_icon_budget.set(budget - 1);
+
+            let bitmap = load().and_then(|hbitmap| {
+                let converted = self.make_hbitmap_bitmap(hbitmap);
+                let _ = DeleteObject(hbitmap.into());
+                converted
+            });
+            self.app_icons.borrow_mut().insert(key.to_string(), bitmap);
+        }
+
+        let cache = self.app_icons.borrow();
+        let Some(Some(bitmap)) = cache.get(key) else {
+            return false;
+        };
+        let dest = dest.d2d();
+        self.rt.DrawBitmap(
+            bitmap,
+            Some(&dest as *const D2D_RECT_F),
+            (opacity * self.master).clamp(0.0, 1.0),
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        );
+        true
+    }
+
     unsafe fn make_icon_bitmap(&self, icon: HICON) -> Option<ID2D1Bitmap> {
         let source = self.wic.CreateBitmapFromHICON(icon).ok()?;
+        self.make_d2d_bitmap(&source)
+    }
+
+    /// Like `make_icon_bitmap`, for a 32-bit GDI bitmap with (premultiplied) alpha, such as the
+    /// ones `IShellItemImageFactory::GetImage` returns.
+    unsafe fn make_hbitmap_bitmap(&self, hbitmap: HBITMAP) -> Option<ID2D1Bitmap> {
+        let source = self
+            .wic
+            .CreateBitmapFromHBITMAP(hbitmap, HPALETTE::default(), WICBitmapUseAlpha)
+            .ok()?;
+        self.make_d2d_bitmap(&source)
+    }
+
+    /// WIC bitmap -> Direct2D bitmap, converted to the premultiplied BGRA format D2D wants.
+    unsafe fn make_d2d_bitmap(&self, source: &IWICBitmap) -> Option<ID2D1Bitmap> {
         let converter = self.wic.CreateFormatConverter().ok()?;
         converter
             .Initialize(
-                &source,
+                source,
                 &GUID_WICPixelFormat32bppPBGRA,
                 WICBitmapDitherTypeNone,
                 None::<&IWICPalette>,
