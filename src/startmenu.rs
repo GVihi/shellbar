@@ -12,6 +12,11 @@
 //! bar's edge like a drawer (see `menu_math::content_offset`) and fades in. Closing runs the same
 //! spring back to 0 and destroys the window when it arrives.
 //!
+//! **Search and keys:** typing filters the list (fuzzy, see `fuzzy.rs`), Up/Down move the
+//! highlight, Enter launches it, Esc clears the search and then closes. Right-click a row (or
+//! Ctrl+P on the highlighted one) pins/unpins it. Pins and recently launched apps are kept in
+//! `usage.rs`'s file; which rows to show is decided by `menu_list.rs`.
+//!
 //! **Closing:** Esc, losing activation (clicking another window), picking an app, or any click on
 //! the bar. The bar is a no-activate window, so clicking it does not deactivate the popup; the bar
 //! calls `close`/`toggle` itself.
@@ -28,23 +33,26 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_DOWN, VK_ESCAPE,
+    VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, KillTimer, LoadCursorW,
     RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, CS_DROPSHADOW, HWND_TOPMOST,
-    IDC_ARROW, SWP_NOACTIVATE, SWP_SHOWWINDOW, WA_INACTIVE, WM_ACTIVATE, WM_DESTROY, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IDC_ARROW, SWP_NOACTIVATE, SWP_SHOWWINDOW, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::anim::{approach, ease_out_cubic, Spring};
 use crate::appbar::Edge;
 use crate::apps::{self, App};
 use crate::gfx::Gfx;
+use crate::menu_list::{self, Row};
 use crate::menu_math as math;
 use crate::render_menu;
 use crate::theme;
+use crate::usage::Usage;
 use crate::util::{log, scale};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -55,6 +63,8 @@ const FRAME_MS: u32 = 16;
 const APPS_MAX_AGE: Duration = Duration::from_secs(300);
 /// Rows scrolled per mouse-wheel notch.
 const WHEEL_ROWS: f32 = 3.0;
+/// The search box stops accepting letters after this many characters.
+const MAX_QUERY: usize = 40;
 
 static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
 
@@ -98,7 +108,13 @@ pub fn warm_up() {
 
 struct Popup {
     gfx: Gfx,
-    apps: Vec<App>,
+    /// Every app, sorted. `rows` is derived from it, `usage` and `query`.
+    all: Vec<App>,
+    rows: Vec<Row>,
+    /// How many of `rows` are apps (not headings); shown in the header.
+    app_count: usize,
+    query: String,
+    usage: Usage,
     edge: Edge,
     scale: f32,
     /// Top-left of the popup on screen where it touches the bar. For a popup above the bar
@@ -118,8 +134,12 @@ struct Popup {
     scroll: Spring,
     /// Last mouse position in client pixels; `None` when the pointer is outside.
     mouse: Option<(f32, f32)>,
-    hover: Option<usize>,
-    /// The highlight bar follows the hovered row with a spring (in list pixels, scroll excluded).
+    /// The highlighted row: under the pointer, or moved with the arrow keys. Always an app row.
+    focus: Option<usize>,
+    /// True after a key press, false after the pointer moves. While true the pointer does not
+    /// steal the highlight (a still mouse resting over the list must not undo arrow-key moves).
+    keyboard_mode: bool,
+    /// The highlight bar follows the focused row with a spring (in list pixels, scroll excluded).
     highlight_y: Spring,
     highlight_alpha: f32,
 
@@ -155,7 +175,7 @@ impl Popup {
     }
 
     fn max_scroll(&self) -> f32 {
-        math::max_scroll(self.apps.len(), self.row_h(), self.view_h())
+        math::max_scroll(self.rows.len(), self.row_h(), self.view_h())
     }
 
     /// Height of the visible part of the window right now.
@@ -177,7 +197,61 @@ impl Popup {
         if list_y >= self.view_h() {
             return None;
         }
-        math::row_at(list_y, self.scroll.value, self.row_h(), self.apps.len())
+        let index = math::row_at(list_y, self.scroll.value, self.row_h(), self.rows.len())?;
+        // Headings can't be hovered or clicked.
+        self.rows[index].app().map(|_| index)
+    }
+
+    /// Move the highlight. The first time it appears it starts on its row instead of flying in
+    /// from wherever it was last.
+    fn set_focus(&mut self, new: Option<usize>) {
+        if self.focus.is_none() {
+            if let Some(row) = new {
+                self.highlight_y.snap(row as f32 * self.row_h());
+            }
+        }
+        self.focus = new;
+    }
+
+    /// Scroll the focused row into view, together with its heading when it is the first of a section.
+    fn reveal_focus(&mut self) {
+        let Some(index) = self.focus else {
+            return;
+        };
+        let row_h = self.row_h();
+        let mut target = math::scroll_to_reveal(index, row_h, self.scroll.target, self.view_h());
+        if index > 0 && matches!(self.rows[index - 1], Row::Section(_)) {
+            target = target.min((index - 1) as f32 * row_h);
+        }
+        self.scroll.target = math::clamp_scroll(target, self.max_scroll());
+    }
+
+    /// Rebuild the rows after the query or the pins changed. `keep` is an app whose highlight
+    /// should follow it to its new row; otherwise, with the keyboard in use, the best (first)
+    /// match is highlighted so Enter launches it.
+    fn refresh_rows(&mut self, keep: Option<&str>, reset_scroll: bool) {
+        self.rows = menu_list::build(&self.all, &self.usage, &self.query);
+        self.app_count = self.rows.iter().filter(|row| row.app().is_some()).count();
+
+        let kept = keep.and_then(|id| {
+            self.rows
+                .iter()
+                .position(|row| row.app().is_some_and(|app| app.id == id))
+        });
+        let focus = match kept {
+            Some(index) => Some(index),
+            None if self.keyboard_mode => menu_list::first_selectable(&self.rows),
+            None => None,
+        };
+        self.set_focus(focus);
+
+        if reset_scroll {
+            self.scroll.target = 0.0;
+            self.scroll.snap(0.0);
+        } else {
+            self.scroll.target = math::clamp_scroll(self.scroll.target, self.max_scroll());
+        }
+        self.reveal_focus();
     }
 
     /// Advance animations by the real time since the last frame.
@@ -190,22 +264,17 @@ impl Popup {
         self.scroll.target = math::clamp_scroll(self.scroll.target, self.max_scroll());
         self.scroll.update(dt);
 
-        let hovered = self.row_under_mouse();
-        if hovered != self.hover {
-            // First hover after nothing: the bar appears on the row instead of flying in from
-            // wherever it was last time.
-            if self.hover.is_none() {
-                if let Some(row) = hovered {
-                    self.highlight_y.snap(row as f32 * self.row_h());
-                }
-            }
-            self.hover = hovered;
+        // With the pointer in charge, the highlight is whatever row it is over (also while the
+        // list scrolls underneath it). Keyboard moves are applied where the key arrives.
+        if !self.keyboard_mode {
+            let hovered = self.row_under_mouse();
+            self.set_focus(hovered);
         }
-        if let Some(row) = self.hover {
+        if let Some(row) = self.focus {
             self.highlight_y.target = row as f32 * self.row_h();
         }
         self.highlight_y.update(dt);
-        let alpha_target = if self.hover.is_some() { 1.0 } else { 0.0 };
+        let alpha_target = if self.focus.is_some() { 1.0 } else { 0.0 };
         let fading = approach(&mut self.highlight_alpha, alpha_target, 18.0, dt);
 
         let destroy = self.closing && self.open.value <= 0.01;
@@ -235,7 +304,9 @@ impl Popup {
 
         // The scene borrows the app list; `gfx` is a different field, so both borrows can live.
         let scene = render_menu::Scene {
-            apps: &self.apps,
+            rows: &self.rows,
+            app_count: self.app_count,
+            query: &self.query,
             scale,
             width: self.width,
             full_h: self.full_h,
@@ -247,7 +318,7 @@ impl Popup {
             view_h: self.view_h(),
             scroll: self.scroll.value,
             max_scroll: self.max_scroll(),
-            hover: self.hover,
+            focus: self.focus,
             highlight_y: self.highlight_y.value,
             highlight_alpha: self.highlight_alpha,
         };
@@ -380,11 +451,16 @@ unsafe fn try_open(bar: HWND, edge: Edge) -> Result<()> {
         theme::POPUP_MAX_HEIGHT * s
     };
 
-    let apps = cached_apps();
+    let all = cached_apps();
+    let usage = Usage::load();
+    let rows = menu_list::build(&all, &usage, "");
+    let app_count = rows.iter().filter(|row| row.app().is_some()).count();
     let pad = theme::POPUP_PAD * s;
     let max_h = (theme::POPUP_MAX_HEIGHT * s).min(work_h - 2.0 * pad);
+    // Sized once from the unfiltered list (headings included) and kept while the user types, so
+    // the window doesn't change size under their hands.
     let full_h = math::popup_height(
-        apps.len(),
+        rows.len(),
         theme::POPUP_ROW * s,
         theme::POPUP_HEADER * s,
         pad,
@@ -430,7 +506,11 @@ unsafe fn try_open(bar: HWND, edge: Edge) -> Result<()> {
     open_spring.target = 1.0;
     let popup = Popup {
         gfx,
-        apps,
+        all,
+        rows,
+        app_count,
+        query: String::new(),
+        usage,
         edge,
         scale: s,
         anchor_x,
@@ -443,7 +523,8 @@ unsafe fn try_open(bar: HWND, edge: Edge) -> Result<()> {
         closing: false,
         scroll: Spring::new(0.0),
         mouse: None,
-        hover: None,
+        focus: None,
+        keyboard_mode: false,
         highlight_y: Spring::new(0.0),
         highlight_alpha: 0.0,
         last_frame: Instant::now(),
@@ -529,10 +610,16 @@ unsafe extern "system" fn wnd_proc(
             on_click(hwnd);
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            on_right_click(hwnd, lparam);
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            on_char(hwnd, wparam.0 as u32);
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
-            if wparam.0 as u16 == VK_ESCAPE.0 {
-                begin_close();
-            }
+            on_key(hwnd, wparam.0 as u16);
             LRESULT(0)
         }
         WM_ACTIVATE => {
@@ -613,6 +700,11 @@ fn mouse_position(lparam: LPARAM) -> (f32, f32) {
 unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
     let position = mouse_position(lparam);
     let start_tracking = with_state(|popup| {
+        // A real pointer move (Windows also sends one when a window appears under a still mouse;
+        // that one has the same position) hands the highlight back to the pointer.
+        if popup.mouse != Some(position) {
+            popup.keyboard_mode = false;
+        }
         popup.mouse = Some(position);
         let first = !popup.tracking_mouse;
         popup.tracking_mouse = true;
@@ -636,18 +728,137 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
 unsafe fn on_click(hwnd: HWND) {
     // Find the app under the pointer, then drop the borrow before launching anything.
     let chosen = with_state(|popup| {
+        popup.keyboard_mode = false;
         popup
             .row_under_mouse()
-            .and_then(|row| popup.apps.get(row).cloned())
+            .and_then(|row| popup.rows[row].app().cloned())
     })
     .flatten();
+    launch_chosen(hwnd, chosen);
+}
+
+/// Launch `chosen` (if any): remember it as recent, start it, close the popup.
+unsafe fn launch_chosen(hwnd: HWND, chosen: Option<App>) {
     let Some(app) = chosen else {
         return;
     };
+
+    let usage = with_state(|popup| {
+        popup.usage.record_launch(&app.id);
+        popup.usage.clone()
+    });
+    if let Some(usage) = usage {
+        usage.save();
+    }
 
     if let Err(message) = apps::launch(&app) {
         log(&format!("start menu: {message}"));
     }
     begin_close();
     request_frame(hwnd);
+}
+
+/// Right click on a row pins or unpins that app.
+unsafe fn on_right_click(hwnd: HWND, lparam: LPARAM) {
+    let position = mouse_position(lparam);
+    let row = with_state(|popup| {
+        popup.mouse = Some(position);
+        popup.keyboard_mode = false;
+        popup.row_under_mouse()
+    })
+    .flatten();
+    toggle_pin(hwnd, row);
+}
+
+/// Pin or unpin the app on `row` (an index into the current rows), then save.
+unsafe fn toggle_pin(hwnd: HWND, row: Option<usize>) {
+    let Some(row) = row else {
+        return;
+    };
+    let usage = with_state(|popup| {
+        let id = popup.rows.get(row)?.app()?.id.clone();
+        popup.usage.toggle_pin(&id);
+        // The highlight follows the app to wherever the pin moved it (into or out of PINNED).
+        popup.refresh_rows(Some(&id), false);
+        Some(popup.usage.clone())
+    })
+    .flatten();
+    if let Some(usage) = usage {
+        usage.save();
+    }
+    request_frame(hwnd);
+}
+
+/// A character typed (WM_CHAR delivers UTF-16 units; lone surrogates, i.e. emoji, are ignored).
+unsafe fn on_char(hwnd: HWND, code: u32) {
+    let changed = with_state(|popup| {
+        let changed = match code {
+            0x08 => popup.query.pop().is_some(),
+            // Printable characters; the C0 controls (Enter, Tab, Ctrl+letters) and DEL are not text.
+            0x20.. if code != 0x7F => match char::from_u32(code) {
+                Some(ch) if popup.query.chars().count() < MAX_QUERY => {
+                    popup.query.push(ch);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if changed {
+            popup.keyboard_mode = true;
+            popup.refresh_rows(None, true);
+        }
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        request_frame(hwnd);
+    }
+}
+
+/// Special keys: Esc, Up, Down, Enter, Ctrl+P.
+unsafe fn on_key(hwnd: HWND, key: u16) {
+    if key == VK_ESCAPE.0 {
+        // First Esc clears the search, a second one closes the menu.
+        let cleared = with_state(|popup| {
+            if popup.query.is_empty() {
+                return false;
+            }
+            popup.query.clear();
+            popup.keyboard_mode = true;
+            popup.refresh_rows(None, true);
+            true
+        })
+        .unwrap_or(false);
+        if !cleared {
+            begin_close();
+        }
+        request_frame(hwnd);
+    } else if key == VK_UP.0 || key == VK_DOWN.0 {
+        let delta = if key == VK_DOWN.0 { 1 } else { -1 };
+        with_state(|popup| {
+            popup.keyboard_mode = true;
+            let next = menu_list::step_selection(&popup.rows, popup.focus, delta);
+            popup.set_focus(next);
+            popup.reveal_focus();
+        });
+        request_frame(hwnd);
+    } else if key == VK_RETURN.0 {
+        let chosen = with_state(|popup| {
+            popup
+                .focus
+                .and_then(|row| popup.rows.get(row))
+                .and_then(|row| row.app())
+                .cloned()
+        })
+        .flatten();
+        launch_chosen(hwnd, chosen);
+    } else if key == u16::from(b'P') {
+        // High bit of GetKeyState = the key is down.
+        let ctrl_down = (GetKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0;
+        if ctrl_down {
+            let focus = with_state(|popup| popup.focus).flatten();
+            toggle_pin(hwnd, focus);
+        }
+    }
 }

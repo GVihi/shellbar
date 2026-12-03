@@ -23,6 +23,20 @@ pub fn clamp_scroll(scroll: f32, max: f32) -> f32 {
     scroll.clamp(0.0, max)
 }
 
+/// New scroll position that brings row `index` fully into view, moving as little as possible.
+/// The caller clamps the result to the scroll range.
+pub fn scroll_to_reveal(index: usize, row_h: f32, scroll: f32, view_h: f32) -> f32 {
+    let top = index as f32 * row_h;
+    let bottom = top + row_h;
+    if top < scroll {
+        top
+    } else if bottom > scroll + view_h {
+        bottom - view_h
+    } else {
+        scroll
+    }
+}
+
 /// Which row is under `y`, where `y` is measured from the top of the list area.
 pub fn row_at(y: f32, scroll: f32, row_h: f32, count: usize) -> Option<usize> {
     if y < 0.0 || row_h <= 0.0 {
@@ -100,6 +114,18 @@ mod tests {
         assert_eq!(row_at(0.0, 51.0, 34.0, 10), Some(1));
         // Below the last row there is nothing.
         assert_eq!(row_at(340.0, 0.0, 34.0, 10), None);
+    }
+
+    #[test]
+    fn reveal_moves_as_little_as_possible() {
+        // Ten rows of 30 in a 100-tall view.
+        assert_eq!(scroll_to_reveal(1, 30.0, 0.0, 100.0), 0.0);
+        // Row 4 spans 120..150: scroll down just enough to show its bottom.
+        assert_eq!(scroll_to_reveal(4, 30.0, 0.0, 100.0), 50.0);
+        // Row 0 is above a view scrolled to 50: scroll up to its top.
+        assert_eq!(scroll_to_reveal(0, 30.0, 50.0, 100.0), 0.0);
+        // Already fully visible: unchanged.
+        assert_eq!(scroll_to_reveal(3, 30.0, 50.0, 100.0), 50.0);
     }
 
     #[test]
