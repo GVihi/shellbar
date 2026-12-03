@@ -46,6 +46,8 @@ use crate::context_math::MenuCommand;
 use crate::context_menu;
 use crate::gfx::Gfx;
 use crate::model::{Hit, Layout, Model, SlotAction};
+use crate::network;
+use crate::network_flyout;
 use crate::pins;
 use crate::render;
 use crate::startmenu;
@@ -104,6 +106,7 @@ impl State {
         let gfx = Gfx::new(dpi)?;
         // After `Gfx`, which initialises COM.
         model.volume = audio::read();
+        model.network = network::status();
         Ok(State {
             edge,
             gfx,
@@ -355,6 +358,7 @@ unsafe extern "system" fn wnd_proc(
                     if let Some(edge) = with_state(|state| state.edge) {
                         context_menu::close();
                         volume_flyout::close();
+                        network_flyout::close();
                         startmenu::toggle(hwnd, edge);
                     }
                 }
@@ -400,6 +404,7 @@ unsafe extern "system" fn wnd_proc(
             let _ = KillTimer(Some(hwnd), FRAME_TIMER);
             context_menu::destroy();
             volume_flyout::destroy();
+            network_flyout::destroy();
             winkey::uninstall();
             let _ = DeregisterShellHookWindow(hwnd);
             appbar::unregister(hwnd);
@@ -447,6 +452,21 @@ unsafe fn on_frame(hwnd: HWND) {
     if !keep_going && !icons_pending {
         let _ = KillTimer(Some(hwnd), FRAME_TIMER);
         with_state(|state| state.frame_timer = false);
+    }
+}
+
+/// Re-read the connection state and redraw the chip if it changed.
+unsafe fn refresh_network(hwnd: HWND) {
+    // Read with no borrow held: the Network List Manager is COM.
+    let status = network::status();
+    let changed = with_state(|state| {
+        let changed = state.model.network != status;
+        state.model.network = status;
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        request_frame(hwnd);
     }
 }
 
@@ -498,6 +518,7 @@ unsafe fn on_tick(hwnd: HWND) {
     refresh_volume(hwnd);
 
     if poll {
+        refresh_network(hwnd);
         refresh(hwnd);
     } else if pins::reload_if_changed() {
         // The start menu pinned or unpinned something: show it without waiting for the next poll.
@@ -601,6 +622,9 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     // menu is dismissed the same way (a right click reopens it at the new position).
     context_menu::close();
     // The volume flyout likewise, except for a left click on its chip, which toggles it.
+    if !matches!((message, hit), (WM_LBUTTONUP, Hit::Network)) {
+        network_flyout::close();
+    }
     if !matches!((message, hit), (WM_LBUTTONUP, Hit::Volume)) {
         volume_flyout::close();
     }
@@ -611,6 +635,11 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     match (message, hit) {
         (WM_LBUTTONUP, Hit::Menu) => startmenu::toggle(hwnd, edge),
         (WM_RBUTTONUP, _) => context_menu::open(hwnd, edge),
+        (WM_LBUTTONUP, Hit::Network) => {
+            if let Some(right) = with_state(|state| state.layout().network.r) {
+                network_flyout::toggle(hwnd, edge, right);
+            }
+        }
         (WM_LBUTTONUP, Hit::Volume) => {
             if let Some(right) = with_state(|state| state.layout().volume.r) {
                 volume_flyout::toggle(hwnd, edge, right);

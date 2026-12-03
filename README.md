@@ -31,6 +31,11 @@ at once, LOGOUT / RESTART / SHUTDOWN turn magenta and ask "SURE?" - click again 
 (Esc or clicking elsewhere calls it off), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
+**Network:** the NET chip shows WIFI, LAN, LOCAL (no internet) or OFF, refreshed every five seconds. Click it
+for the connection's name and the Wi-Fi networks in range. Clicking (or Enter on) a saved network connects; a
+new one opens the Windows Wi-Fi settings for the password. Windows 11 24H2 and later only lists networks with
+location access turned on; the flyout says so and links to that setting.
+
 **Volume:** the VOL chip shows the default output's volume. Scroll over it to change the volume, or click it
 for a flyout with a slider (click, drag, wheel or arrow keys), MUTE (or the M key) and a link to the Windows
 sound settings. Changes made elsewhere show on the chip within a second.
@@ -78,6 +83,10 @@ src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an ed
 src/context_menu.rs     right-click menu popup: window, slide-in, input
 src/render_context.rs   the right-click menu's Neon scene
 src/context_math.rs     its items, layout, key selection and placement (pure, unit-tested)
+src/network_flyout.rs   network flyout: window, list input, connecting
+src/render_network.rs   the flyout's Neon scene
+src/network_logic.rs    chip words, list ordering, what a click does (pure, unit-tested)
+src/network.rs          connection status (Network List Manager) and Wi-Fi (WLAN API)
 src/volume_flyout.rs    volume flyout: window, slider input
 src/render_volume.rs    the flyout's Neon scene and where its controls are
 src/volume_logic.rs     slider and wheel maths (pure, unit-tested)

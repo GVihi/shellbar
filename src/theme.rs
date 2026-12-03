@@ -81,6 +81,12 @@ pub const FLYOUT_WIDTH: f32 = 280.0;
 pub const FLYOUT_PAD: f32 = 14.0;
 pub const VOLUME_HEIGHT: f32 = 116.0;
 pub const VOLUME_SEGMENTS: usize = 24;
+// Network chip and flyout.
+pub const NETWORK_WIDTH: f32 = 62.0;
+pub const NETWORK_HEADER: f32 = 50.0;
+pub const NETWORK_ROW: f32 = 30.0;
+/// Rows visible at once; more scroll.
+pub const NETWORK_ROWS: usize = 6;
 
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;

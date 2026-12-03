@@ -31,8 +31,39 @@ pub unsafe fn draw(
     for (chip, rect) in &lay.chips {
         draw_stat(cv, model, *chip, *rect);
     }
+    draw_network(cv, model, lay.network);
     draw_volume(cv, model, lay.volume);
     draw_clock(cv, lay.clock);
+}
+
+/// The network chip: how we are connected. Magenta without internet.
+unsafe fn draw_network(cv: &Canvas<'_>, model: &Model, r: Rect) {
+    let s = cv.scale;
+    let color = if model.network.internet {
+        theme::CYAN
+    } else {
+        theme::MAGENTA
+    };
+    chip_frame(cv, r, model.network_hover, color);
+
+    let label = Rect::new(r.l, r.t + 3.0 * s, r.r, r.t + 15.0 * s);
+    cv.text("NET", &cv.fonts.tag_center, label, theme::TEXT_DIM, 1.0);
+    let row = Rect::new(r.l, r.t + 14.0 * s, r.r, r.b - 8.0 * s);
+    cv.text(
+        model.network.chip_text(),
+        &cv.fonts.tag_center,
+        row,
+        color,
+        1.0,
+    );
+    let y = r.b - 5.5 * s;
+    let (x0, x1) = (r.l + 9.0 * s, r.r - 9.0 * s);
+    let lit = if model.network.link.is_some() {
+        color
+    } else {
+        theme::TRACK
+    };
+    cv.line(x0, y, x1, y, 2.0 * s, lit, 1.0);
 }
 
 /// The volume chip: percentage and a thin level line. Magenta while muted.

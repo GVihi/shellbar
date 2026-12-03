@@ -12,6 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::HICON;
 use crate::anim::{approach, Spring};
 use crate::entry::App;
 use crate::geom::Rect;
+use crate::network_logic::Status;
 use crate::pin_match::window_matches;
 use crate::stats::Stats;
 use crate::tasks::Task;
@@ -35,6 +36,7 @@ pub enum Hit {
     Menu,
     Stats,
     Volume,
+    Network,
     /// A task button, by `Slot::id`. (Not by window: a pinned button has no window while its app
     /// is not running.)
     Slot(u64),
@@ -154,6 +156,7 @@ pub struct Layout {
     pub menu: Rect,
     pub clock: Rect,
     pub volume: Rect,
+    pub network: Rect,
     pub chips: Vec<(Chip, Rect)>,
     pub tasks_left: f32,
     pub tasks_right: f32,
@@ -183,13 +186,21 @@ impl Layout {
             bottom,
         );
 
-        // Stat chips sit left of the volume chip; build right-to-left, then restore reading order.
+        // Then the network chip.
+        let network = Rect::new(
+            volume.l - gap - theme::NETWORK_WIDTH * s,
+            top,
+            volume.l - gap,
+            bottom,
+        );
+
+        // Stat chips sit left of the network chip; build right-to-left, then restore reading order.
         let kinds: &[Chip] = if has_battery {
             &[Chip::Cpu, Chip::Ram, Chip::Bat]
         } else {
             &[Chip::Cpu, Chip::Ram]
         };
-        let mut right = volume.l - gap;
+        let mut right = network.l - gap;
         let mut chips = Vec::with_capacity(kinds.len());
         for &kind in kinds.iter().rev() {
             let rect = Rect::new(right - theme::STAT_WIDTH * s, top, right, bottom);
@@ -205,6 +216,7 @@ impl Layout {
             menu,
             clock,
             volume,
+            network,
             chips,
             tasks_left: menu.r + gap * 2.0,
             tasks_right: right - gap,
@@ -222,6 +234,8 @@ pub struct Model {
     /// The system volume; `None` when there is no output device.
     pub volume: Option<Volume>,
     pub volume_hover: f32,
+    pub network: Status,
+    pub network_hover: f32,
     /// Smoothed copies of the stats, so numbers and gauges glide instead of jumping.
     pub cpu: f32,
     pub ram: f32,
@@ -251,6 +265,8 @@ impl Model {
             stats: Stats::default(),
             volume: None,
             volume_hover: 0.0,
+            network: Status::default(),
+            network_hover: 0.0,
             cpu: 0.0,
             ram: 0.0,
             bat: 0.0,
@@ -554,6 +570,8 @@ impl Model {
         busy |= approach(&mut self.menu_hover, menu, 14.0, dt);
         let volume = if self.hover == Hit::Volume { 1.0 } else { 0.0 };
         busy |= approach(&mut self.volume_hover, volume, 14.0, dt);
+        let network = if self.hover == Hit::Network { 1.0 } else { 0.0 };
+        busy |= approach(&mut self.network_hover, network, 14.0, dt);
         busy |= approach(&mut self.stats_hover, stats, 14.0, dt);
 
         let battery = self.stats.battery.map_or(0.0, |b| f32::from(b.percent));
@@ -592,6 +610,9 @@ impl Model {
         }
         if layout.volume.contains(x, y) {
             return Hit::Volume;
+        }
+        if layout.network.contains(x, y) {
+            return Hit::Network;
         }
         if layout.chips.iter().any(|(_, rect)| rect.contains(x, y)) {
             return Hit::Stats;
