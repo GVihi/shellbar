@@ -21,28 +21,28 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use windows::core::{w, Error, Result, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
-    GetMessageW, IsIconic, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, SetTimer, ShowWindow,
-    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GA_ROOTOWNER, IDC_ARROW,
-    MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, MSG, SW_MINIMIZE, SW_RESTORE, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
+    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
+    GetAncestor, GetForegroundWindow, GetMessageW, IsIconic, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+    GA_ROOTOWNER, IDC_ARROW, MA_NOACTIVATE, MSG, SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::anim::ease_out_cubic;
 use crate::appbar::{self, Edge};
 use crate::apps::{self, App};
+use crate::context_math::MenuCommand;
+use crate::context_menu;
 use crate::gfx::Gfx;
 use crate::model::{Hit, Layout, Model, SlotAction};
 use crate::pins;
@@ -69,11 +69,6 @@ const HSHELL_WINDOWACTIVATED: u32 = 4;
 const HSHELL_REDRAW: u32 = 6;
 const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
 const HSHELL_FLASH: u32 = 0x8006;
-
-const ID_TASK_MANAGER: usize = 1;
-const ID_COMMAND_PROMPT: usize = 2;
-const ID_POWERSHELL: usize = 3;
-const ID_QUIT: usize = 100;
 
 /// Message id from `RegisterWindowMessage("SHELLHOOK")`. It is only known at runtime, so it
 /// can't be a `match` arm - an atomic lets the window procedure read it without touching `State`.
@@ -352,10 +347,17 @@ unsafe extern "system" fn wnd_proc(
                 winkey::MASK => winkey::inject_mask(),
                 winkey::OPEN => {
                     if let Some(edge) = with_state(|state| state.edge) {
+                        context_menu::close();
                         startmenu::toggle(hwnd, edge);
                     }
                 }
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        context_menu::WM_MENU_COMMAND => {
+            if let Some(command) = MenuCommand::from_index(wparam.0) {
+                run_menu_command(hwnd, command);
             }
             LRESULT(0)
         }
@@ -378,6 +380,7 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TICK_TIMER);
             let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            context_menu::destroy();
             winkey::uninstall();
             let _ = DeregisterShellHookWindow(hwnd);
             appbar::unregister(hwnd);
@@ -532,7 +535,7 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
 
 /// Left click: menu button toggles the start menu, a task button focuses (or minimises) that window,
 /// a stats chip opens Task Manager. Middle click on a task closes it. Right click anywhere
-/// opens the small system menu (Task Manager, shells, Quit).
+/// opens the small system menu (Task Manager, shells, Quit; see `context_menu.rs`).
 unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     let (x, y) = mouse_position(lparam);
     let Some((hit, edge)) =
@@ -542,14 +545,16 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     };
 
     // The bar never takes focus, so the start menu can't notice clicks on it by itself: any click
-    // here dismisses it, except a left click on the menu button, which toggles it.
+    // here dismisses it, except a left click on the menu button, which toggles it. The right-click
+    // menu is dismissed the same way (a right click reopens it at the new position).
+    context_menu::close();
     if !matches!((message, hit), (WM_LBUTTONUP, Hit::Menu)) {
         startmenu::close();
     }
 
     match (message, hit) {
         (WM_LBUTTONUP, Hit::Menu) => startmenu::toggle(hwnd, edge),
-        (WM_RBUTTONUP, _) => show_menu(hwnd, edge),
+        (WM_RBUTTONUP, _) => context_menu::open(hwnd, edge),
         (WM_LBUTTONUP, Hit::Slot(id)) => {
             // Copy the action out so no borrow is held while Win32 runs.
             match with_state(|state| state.model.slot_action(id)) {
@@ -592,49 +597,15 @@ unsafe fn toggle_window(target: HWND) {
     }
 }
 
-unsafe fn show_menu(hwnd: HWND, edge: Edge) {
-    let Ok(menu) = CreatePopupMenu() else {
-        return;
-    };
-    for (id, label) in [
-        (ID_TASK_MANAGER, w!("Task Manager")),
-        (ID_COMMAND_PROMPT, w!("Command Prompt")),
-        (ID_POWERSHELL, w!("PowerShell")),
-    ] {
-        let _ = AppendMenuW(menu, MF_STRING, id, label);
-    }
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit ShellBar"));
-
-    let mut cursor = POINT::default();
-    let _ = GetCursorPos(&mut cursor);
-
-    // Required, or the menu does not close when you click somewhere else.
-    let _ = SetForegroundWindow(hwnd);
-    let align = if edge == Edge::Bottom {
-        TPM_BOTTOMALIGN
-    } else {
-        TPM_TOPALIGN
-    };
-    let chosen = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON | align,
-        cursor.x,
-        cursor.y,
-        None,
-        hwnd,
-        None,
-    );
-    let _ = DestroyMenu(menu);
-
-    match chosen.0 as usize {
-        ID_TASK_MANAGER => launch("taskmgr.exe", false),
-        ID_COMMAND_PROMPT => launch("cmd.exe", true),
-        ID_POWERSHELL => launch("powershell.exe", true),
-        ID_QUIT => {
+/// Carry out an item picked in the right-click menu.
+unsafe fn run_menu_command(hwnd: HWND, command: MenuCommand) {
+    match command {
+        MenuCommand::TaskManager => launch("taskmgr.exe", false),
+        MenuCommand::CommandPrompt => launch("cmd.exe", true),
+        MenuCommand::PowerShell => launch("powershell.exe", true),
+        MenuCommand::Quit => {
             let _ = DestroyWindow(hwnd);
         }
-        _ => {}
     }
 }
 

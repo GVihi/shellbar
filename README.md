@@ -71,6 +71,9 @@ src/gfx.rs              Direct2D / DirectWrite / WIC plumbing and drawing helper
 src/anim.rs             springs and easing
 src/stats.rs            CPU / RAM / battery sampling
 src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an edge
+src/context_menu.rs     right-click menu popup: window, slide-in, input
+src/render_context.rs   the right-click menu's Neon scene
+src/context_math.rs     its items, layout, key selection and placement (pure, unit-tested)
 src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
 src/render_menu.rs      the popup's Neon scene
 src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
@@ -116,7 +119,8 @@ in software rendering too.
 - **GPU vs software.** Direct2D uses the GPU when it can and falls back to software on its own. In a VM you
   will usually get software rendering; that is fine for a 44px bar.
 - **Primary monitor only** for now (`appbar::set_position`). Multi-monitor means one bar window per monitor.
-- The right-click menu is still the stock Windows menu (light, not themed). The start menu popup is themed.
+- Both popups, the start menu and the right-click menu, are our own themed windows. The right-click menu
+  slides out from the bar at the pointer; Up/Down and Enter work in it, Esc or clicking away closes it.
 
 ## Running it as the real shell (later, VM only)
 
@@ -131,9 +135,8 @@ Don't do this until the bar is solid. **Take a VM checkpoint first.**
 
 ## Suggested next steps
 
-1. A themed launcher/menu panel (custom Direct2D popup with a slide-in animation) instead of the stock menu
-2. Tooltips / hover cards with the full window title, per-window CPU, and media/volume info
-3. System tray (the hard part: host a `Shell_TrayWnd` window so `Shell_NotifyIcon` reaches you)
-4. Multi-monitor bars
-5. Transparency / acrylic backdrop via `DwmSetWindowAttribute`
-6. Window borders (DWM attributes), then the file manager
+1. Tooltips / hover cards with the full window title, per-window CPU, and media/volume info
+2. System tray (the hard part: host a `Shell_TrayWnd` window so `Shell_NotifyIcon` reaches you)
+3. Multi-monitor bars
+4. Transparency / acrylic backdrop via `DwmSetWindowAttribute`
+5. Window borders (DWM attributes), then the file manager

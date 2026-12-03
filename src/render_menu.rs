@@ -6,6 +6,8 @@
 //! All coordinates are the popup's *content* coordinates; `Scene::offset` shifts everything while
 //! the window is still sliding out (see `menu_math::content_offset`).
 
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+
 use crate::appbar::Edge;
 use crate::apps::{self, App};
 use crate::geom::Rect;
@@ -52,7 +54,7 @@ pub unsafe fn draw(cv: &Canvas<'_>, sc: &Scene<'_>) {
     cv.clear(theme::BG);
     let panel = Rect::new(0.0, 0.0, sc.width, sc.full_h).shifted(sc.offset);
     draw_scanlines(cv, panel);
-    draw_frame(cv, sc, panel);
+    draw_frame(cv, sc.edge, sc.scale, panel);
     draw_header(cv, sc);
     draw_list(cv, sc);
     draw_scrollbar(cv, sc);
@@ -60,7 +62,7 @@ pub unsafe fn draw(cv: &Canvas<'_>, sc: &Scene<'_>) {
 }
 
 /// Very faint horizontal lines, like the bar's CRT texture.
-unsafe fn draw_scanlines(cv: &Canvas<'_>, panel: Rect) {
+pub unsafe fn draw_scanlines(cv: &Canvas<'_>, panel: Rect) {
     let step = 3.0 * cv.scale;
     let mut y = panel.t + step;
     while y < panel.b {
@@ -71,11 +73,10 @@ unsafe fn draw_scanlines(cv: &Canvas<'_>, panel: Rect) {
 
 /// The panel outline with its corner cut on the far side from the bar, plus a neon strip along
 /// the far edge (the bar has its own strip on the side that faces the desktop).
-unsafe fn draw_frame(cv: &Canvas<'_>, sc: &Scene<'_>, panel: Rect) {
-    let s = sc.scale;
+pub unsafe fn draw_frame(cv: &Canvas<'_>, edge: Edge, s: f32, panel: Rect) {
     let cut = theme::CUT * 2.0 * s;
     // `chamfer` cuts the top-left and bottom-right corners. Cut only the one far from the bar.
-    let (cut_tl, cut_br) = match sc.edge {
+    let (cut_tl, cut_br) = match edge {
         Edge::Top => (0.0, cut),
         Edge::Bottom => (cut, 0.0),
     };
@@ -93,11 +94,11 @@ unsafe fn draw_frame(cv: &Canvas<'_>, sc: &Scene<'_>, panel: Rect) {
 
     let thickness = 2.0 * s;
     let glow = 6.0 * s;
-    let (strip_l, strip_r) = match sc.edge {
+    let (strip_l, strip_r) = match edge {
         Edge::Top => (panel.l, panel.r - cut_br),
         Edge::Bottom => (panel.l + cut_tl, panel.r),
     };
-    let (y0, y1, glow_y0, glow_y1) = match sc.edge {
+    let (y0, y1, glow_y0, glow_y1) = match edge {
         Edge::Top => (
             panel.b - thickness,
             panel.b,
@@ -207,22 +208,20 @@ unsafe fn draw_highlight(cv: &Canvas<'_>, sc: &Scene<'_>, list: Rect) {
     let s = sc.scale;
     let top = list.t + sc.highlight_y - sc.scroll + 1.0 * s;
     let rect = Rect::new(list.l, top, list.r, top + sc.row_h - 2.0 * s);
+    draw_highlight_bar(cv, rect, theme::CYAN, a);
+}
+
+/// The highlight itself: a lit chamfered panel with an accent line at its left end.
+pub unsafe fn draw_highlight_bar(cv: &Canvas<'_>, rect: Rect, accent: D2D1_COLOR_F, a: f32) {
+    let s = cv.scale;
     let cut = theme::CUT * 0.7 * s;
     if let Some(shape) = cv.chamfer(rect, cut, cut) {
         cv.fill_geo(&shape, theme::PANEL_HI, a);
-        cv.glow_geo(&shape, theme::CYAN, 0.5 * a, s);
-        cv.stroke_geo(&shape, theme::CYAN, 0.75 * a, s);
+        cv.glow_geo(&shape, accent, 0.5 * a, s);
+        cv.stroke_geo(&shape, accent, 0.75 * a, s);
     }
     let x = rect.l + 1.5 * s;
-    cv.line(
-        x,
-        rect.t + 5.0 * s,
-        x,
-        rect.b - 5.0 * s,
-        2.0 * s,
-        theme::CYAN,
-        a,
-    );
+    cv.line(x, rect.t + 5.0 * s, x, rect.b - 5.0 * s, 2.0 * s, accent, a);
 }
 
 /// A heading row ("PINNED", "RECENT", "ALL APPS"): dim label with a hairline under it.

@@ -69,5 +69,11 @@ pub const POPUP_FOOTER: f32 = 54.0;
 pub const POPUP_BUTTON_H: f32 = 32.0;
 pub const POPUP_BUTTON_GAP: f32 = 5.0;
 
+// Right-click menu (96-DPI pixels).
+pub const CONTEXT_WIDTH: f32 = 200.0;
+pub const CONTEXT_PAD: f32 = 6.0;
+pub const CONTEXT_ROW: f32 = 32.0;
+pub const CONTEXT_SEPARATOR: f32 = 11.0;
+
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;
