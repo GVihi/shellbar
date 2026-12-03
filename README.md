@@ -24,8 +24,9 @@ replace Explorer as the shell.
 | Stop it | right-click the bar -> **Quit ShellBar**, or `scripts\stop.ps1` |
 
 Controls: left-click a task button to focus it (click again to minimise, click when minimised to restore),
-middle-click closes that window, left-click `>_` opens the start menu (the app list; click an app to launch it,
-Esc or clicking away closes it), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
+middle-click closes that window, left-click `>_` opens the start menu (type to search, Up/Down + Enter or click to launch;
+right-click a row or Ctrl+P pins it, the last few launches are listed under RECENT; Esc clears the search,
+then closes; clicking away closes too), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
 Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds have no console.
@@ -58,6 +59,10 @@ src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an ed
 src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
 src/render_menu.rs      the popup's Neon scene
 src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
+src/entry.rs            the App type (name + id) and its launch target
+src/fuzzy.rs            fuzzy scoring for the search box (pure, unit-tested)
+src/usage.rs            pinned and recent apps, saved in %LOCALAPPDATA%\ShellBar\startmenu.txt
+src/menu_list.rs        which rows to show: sections or ranked results; keyboard selection
 src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it
 src/tasks.rs            which windows get a button (+ titles and icons)
 src/geom.rs, util.rs    Rect, DPI scaling, file logger

@@ -10,11 +10,16 @@ use crate::appbar::Edge;
 use crate::apps::App;
 use crate::geom::Rect;
 use crate::gfx::Canvas;
+use crate::menu_list::Row;
 use crate::menu_math as math;
 use crate::theme::{self, mix};
 
 pub struct Scene<'a> {
-    pub apps: &'a [App],
+    pub rows: &'a [Row],
+    /// How many of `rows` are apps (not headings).
+    pub app_count: usize,
+    /// What is typed in the search box.
+    pub query: &'a str,
     pub scale: f32,
     pub width: f32,
     pub full_h: f32,
@@ -29,7 +34,8 @@ pub struct Scene<'a> {
     pub view_h: f32,
     pub scroll: f32,
     pub max_scroll: f32,
-    pub hover: Option<usize>,
+    /// The highlighted row (hovered or chosen with the keys).
+    pub focus: Option<usize>,
     /// Top of the highlight bar in list pixels (scroll not applied).
     pub highlight_y: f32,
     pub highlight_alpha: f32,
@@ -112,9 +118,22 @@ unsafe fn draw_header(cv: &Canvas<'_>, sc: &Scene<'_>) {
     let right = sc.width - sc.pad - 4.0 * s;
     let row = Rect::new(left, 6.0 * s, right, sc.list_top - 8.0 * s).shifted(sc.offset);
 
-    cv.text(">_ APPS", &cv.fonts.tag, row, theme::MAGENTA, 1.0);
+    // The search box: prompt, then what was typed (with a cursor) or a hint.
+    cv.text(">_", &cv.fonts.tag, row, theme::MAGENTA, 1.0);
+    let field = Rect::new(row.l + 24.0 * s, row.t, row.r - 36.0 * s, row.b);
+    if sc.query.is_empty() {
+        cv.text("TYPE TO SEARCH", &cv.fonts.tag, field, theme::TEXT_DIM, 1.0);
+    } else {
+        cv.text(
+            &format!("{}_", sc.query),
+            &cv.fonts.title,
+            field,
+            theme::TEXT,
+            1.0,
+        );
+    }
     cv.text(
-        &sc.apps.len().to_string(),
+        &sc.app_count.to_string(),
         &cv.fonts.value,
         row,
         theme::CYAN,
@@ -138,14 +157,13 @@ unsafe fn draw_list(cv: &Canvas<'_>, sc: &Scene<'_>) {
     )
     .shifted(sc.offset);
 
-    if sc.apps.is_empty() {
-        cv.text(
-            "NO APPS FOUND",
-            &cv.fonts.tag_center,
-            list,
-            theme::TEXT_DIM,
-            1.0,
-        );
+    if sc.rows.is_empty() {
+        let message = if sc.query.is_empty() {
+            "NO APPS FOUND"
+        } else {
+            "NO MATCHES"
+        };
+        cv.text(message, &cv.fonts.tag_center, list, theme::TEXT_DIM, 1.0);
         return;
     }
 
@@ -155,7 +173,7 @@ unsafe fn draw_list(cv: &Canvas<'_>, sc: &Scene<'_>) {
     draw_highlight(cv, sc, list);
 
     let first = (sc.scroll / sc.row_h).floor().max(0.0) as usize;
-    let last = (((sc.scroll + sc.view_h) / sc.row_h).ceil() as usize).min(sc.apps.len());
+    let last = (((sc.scroll + sc.view_h) / sc.row_h).ceil() as usize).min(sc.rows.len());
     for index in first..last {
         let top = list.t + index as f32 * sc.row_h - sc.scroll;
         let row = Rect::new(list.l, top, list.r, top + sc.row_h);
@@ -163,7 +181,10 @@ unsafe fn draw_list(cv: &Canvas<'_>, sc: &Scene<'_>) {
         // The row nearest the highlight bar lights up; the neighbours fade as the bar passes.
         let distance = (index as f32 * sc.row_h - sc.highlight_y).abs() / sc.row_h;
         let near = (1.0 - distance).clamp(0.0, 1.0) * sc.highlight_alpha;
-        draw_row(cv, s, row, &sc.apps[index], near);
+        match &sc.rows[index] {
+            Row::Section(title) => draw_section(cv, s, row, title),
+            Row::App { app, pinned } => draw_row(cv, s, row, app, *pinned, near),
+        }
     }
 
     cv.pop_clip();
@@ -172,7 +193,7 @@ unsafe fn draw_list(cv: &Canvas<'_>, sc: &Scene<'_>) {
 /// The bar that glides to the hovered row.
 unsafe fn draw_highlight(cv: &Canvas<'_>, sc: &Scene<'_>, list: Rect) {
     let a = sc.highlight_alpha;
-    if a < 0.01 || sc.hover.is_none() {
+    if a < 0.01 || sc.focus.is_none() {
         return;
     }
     let s = sc.scale;
@@ -196,7 +217,15 @@ unsafe fn draw_highlight(cv: &Canvas<'_>, sc: &Scene<'_>, list: Rect) {
     );
 }
 
-unsafe fn draw_row(cv: &Canvas<'_>, s: f32, row: Rect, app: &App, near: f32) {
+/// A heading row ("PINNED", "RECENT", "ALL APPS"): dim label with a hairline under it.
+unsafe fn draw_section(cv: &Canvas<'_>, s: f32, row: Rect, title: &str) {
+    let label = Rect::new(row.l + 10.0 * s, row.t + 4.0 * s, row.r, row.b);
+    cv.text(title, &cv.fonts.tag, label, theme::TEXT_DIM, 1.0);
+    let y = row.b - 4.0 * s;
+    cv.line(row.l + 10.0 * s, y, row.r, y, s, theme::BORDER, 0.7);
+}
+
+unsafe fn draw_row(cv: &Canvas<'_>, s: f32, row: Rect, app: &App, pinned: bool, near: f32) {
     // Letter badge. Real app icons are a later step; the first letter keeps rows recognisable.
     let size = 22.0 * s;
     let x = row.l + 10.0 * s;
@@ -214,7 +243,21 @@ unsafe fn draw_row(cv: &Canvas<'_>, s: f32, row: Rect, app: &App, near: f32) {
         1.0,
     );
 
-    let text = Rect::new(badge.r + 10.0 * s, row.t, row.r - 8.0 * s, row.b);
+    // Pinned apps carry a small magenta marker at the right end of the row.
+    let mut text_right = row.r - 8.0 * s;
+    if pinned {
+        let size = 6.0 * s;
+        let x = row.r - 14.0 * s;
+        let y = row.t + (row.h() - size) / 2.0;
+        let marker = Rect::new(x, y, x + size, y + size);
+        if let Some(shape) = cv.chamfer(marker, 1.5 * s, 1.5 * s) {
+            cv.glow_geo(&shape, theme::MAGENTA, 0.5, s);
+            cv.fill_geo(&shape, theme::MAGENTA, 1.0);
+        }
+        text_right = x - 6.0 * s;
+    }
+
+    let text = Rect::new(badge.r + 10.0 * s, row.t, text_right, row.b);
     cv.text(
         &app.name,
         &cv.fonts.title,
@@ -233,7 +276,7 @@ fn badge_letter(name: &str) -> String {
 }
 
 unsafe fn draw_scrollbar(cv: &Canvas<'_>, sc: &Scene<'_>) {
-    let content_h = sc.apps.len() as f32 * sc.row_h;
+    let content_h = sc.rows.len() as f32 * sc.row_h;
     let Some((offset, length)) =
         math::scrollbar_thumb(sc.view_h, content_h, sc.scroll, sc.max_scroll)
     else {
