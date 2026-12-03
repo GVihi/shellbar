@@ -31,6 +31,12 @@ at once, LOGOUT / RESTART / SHUTDOWN turn magenta and ask "SURE?" - click again 
 (Esc or clicking elsewhere calls it off), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
+**Windows key:** a lone press of the Windows key (down and up with nothing in between) opens the start menu
+instead of Windows' own; pressing it again closes it. Combos (Win+E, Win+Shift+S, Win+L ...) are never touched.
+It works through a keyboard hook that only listens and never swallows a key, plus a harmless unassigned
+key press that makes Windows skip its own Start menu. Start the bar with `--no-win-key` to turn it off.
+If the Windows Start menu still opens as well, the masking key arrived too late (see `src/winkey.rs`).
+
 Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds have no console.
 
 ## What the bar shows
@@ -65,6 +71,8 @@ src/entry.rs            the App type (name + id) and its launch target
 src/fuzzy.rs            fuzzy scoring for the search box (pure, unit-tested)
 src/usage.rs            pinned and recent apps, saved in %LOCALAPPDATA%\ShellBar\startmenu.txt
 src/menu_list.rs        which rows to show: sections or ranked results; keyboard selection
+src/winkey_logic.rs     what counts as a lone Windows-key press (pure, unit-tested)
+src/winkey.rs           the low-level keyboard hook; a lone Win press opens the start menu
 src/power_logic.rs      the power actions and their click-again-to-confirm rule (pure, unit-tested)
 src/power.rs            runs them: LockWorkStation, SetSuspendState, shutdown.exe
 src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it

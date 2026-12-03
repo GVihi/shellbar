@@ -26,6 +26,8 @@ mod tasks;
 mod theme;
 mod usage;
 mod util;
+mod winkey;
+mod winkey_logic;
 
 use appbar::Edge;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
