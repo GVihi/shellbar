@@ -50,6 +50,7 @@ use crate::stats::Sampler;
 use crate::tasks;
 use crate::theme;
 use crate::util::{log, scale};
+use crate::winkey;
 
 /// Callback message the shell sends us about appbar events (e.g. another appbar moved).
 const WM_APPBAR: u32 = WM_USER + 1;
@@ -236,6 +237,12 @@ pub fn run(edge: Edge) -> Result<()> {
         if !RegisterShellHookWindow(hwnd).as_bool() {
             log("RegisterShellHookWindow failed; falling back to polling only");
         }
+        // A lone press of the Windows key opens our start menu (and keeps Explorer's closed).
+        if std::env::args().any(|arg| arg == "--no-win-key") {
+            log("Windows key hook disabled by --no-win-key");
+        } else if let Err(error) = winkey::install(hwnd) {
+            log(&format!("Windows key hook failed: {error}"));
+        }
         SetTimer(Some(hwnd), TICK_TIMER, 1000, None);
         SetTimer(Some(hwnd), WARM_TIMER, 2500, None);
         refresh(hwnd);
@@ -328,6 +335,18 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
+        winkey::WM_WIN_KEY => {
+            match wparam.0 {
+                winkey::MASK => winkey::inject_mask(),
+                winkey::OPEN => {
+                    if let Some(edge) = with_state(|state| state.edge) {
+                        startmenu::toggle(hwnd, edge);
+                    }
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE => {
             position(hwnd);
             LRESULT(0)
@@ -347,6 +366,7 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TICK_TIMER);
             let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            winkey::uninstall();
             let _ = DeregisterShellHookWindow(hwnd);
             appbar::unregister(hwnd);
             // Dropping the state releases all Direct2D/DirectWrite objects.
