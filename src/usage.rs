@@ -79,6 +79,12 @@ impl Usage {
             .unwrap_or_default()
     }
 
+    /// When the saved file last changed, so other parts (the bar's pinned buttons) can notice
+    /// that the start menu pinned or unpinned something without watching the file.
+    pub fn modified() -> Option<std::time::SystemTime> {
+        std::fs::metadata(file_path()?).ok()?.modified().ok()
+    }
+
     /// Write the file. Best effort: failing to save must never get in the way of launching an app.
     pub fn save(&self) {
         let Some(path) = file_path() else {

@@ -52,6 +52,8 @@ pub const CUT: f32 = 7.0;
 pub const MENU_WIDTH: f32 = 60.0;
 pub const TASK_MAX_WIDTH: f32 = 210.0;
 pub const TASK_MIN_WIDTH: f32 = 44.0;
+/// A pinned app that is not running: an icon-only button.
+pub const PINNED_WIDTH: f32 = 44.0;
 pub const STAT_WIDTH: f32 = 98.0;
 pub const CLOCK_WIDTH: f32 = 128.0;
 pub const ICON_SIZE: f32 = 18.0;

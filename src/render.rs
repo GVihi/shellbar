@@ -9,6 +9,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::anim::ease_out_cubic;
 use crate::appbar::Edge;
+use crate::apps;
 use crate::geom::Rect;
 use crate::gfx::Canvas;
 use crate::model::{Chip, Layout, Model, Slot};
@@ -167,7 +168,10 @@ unsafe fn draw_slot(cv: &Canvas<'_>, model: &Model, lay: &Layout, slot: &Slot) {
     let icon_size = theme::ICON_SIZE * s;
     let show_title = width > 70.0 * s;
     let mut text_left = rect.l + pad;
-    if let Some(icon) = slot.icon {
+    // Pinned apps show their app icon (the same one as in the start menu) so the button looks
+    // the same whether or not the app is running; it is dimmer while nothing is running.
+    let app_icon = slot.pin.is_some();
+    if app_icon || slot.icon.is_some() {
         let x = if show_title {
             rect.l + pad
         } else {
@@ -175,12 +179,22 @@ unsafe fn draw_slot(cv: &Canvas<'_>, model: &Model, lay: &Layout, slot: &Slot) {
         };
         let y = rect.t + (rect.h() - icon_size) / 2.0;
         let dest = Rect::new(x, y, x + icon_size, y + icon_size);
-        cv.icon(
-            slot.hwnd,
-            icon,
-            dest,
-            appear * (0.72 + 0.28 * hot.max(slot.hover)),
-        );
+        let rest = if slot.is_compact() { 0.55 } else { 0.72 };
+        let opacity = appear * (rest + (1.0 - rest) * hot.max(slot.hover));
+
+        let mut drawn = false;
+        if let Some(app) = &slot.pin {
+            let px = icon_size.round().max(16.0) as u32;
+            drawn = cv.app_icon(&app.id, dest, opacity, || unsafe {
+                apps::icon_bitmap(app, px)
+            });
+        }
+        // Not loaded yet (or the app has none): fall back to the window's own icon, if any.
+        if !drawn {
+            if let Some(icon) = slot.icon {
+                cv.icon(slot.hwnd, icon, dest, opacity);
+            }
+        }
         text_left = x + icon_size + 8.0 * s;
     }
     if show_title {
