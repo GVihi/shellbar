@@ -12,6 +12,7 @@ use crate::geom::Rect;
 use crate::gfx::Canvas;
 use crate::menu_list::Row;
 use crate::menu_math as math;
+use crate::power_logic::{self, Action};
 use crate::theme::{self, mix};
 
 pub struct Scene<'a> {
@@ -36,6 +37,12 @@ pub struct Scene<'a> {
     pub max_scroll: f32,
     /// The highlighted row (hovered or chosen with the keys).
     pub focus: Option<usize>,
+    /// Power button rectangles `(l, t, r, b)` in content coordinates (before `offset`).
+    pub buttons: [(f32, f32, f32, f32); power_logic::COUNT],
+    /// How lit each power button is (pointer over it).
+    pub power_glow: [f32; power_logic::COUNT],
+    /// The power button waiting for its confirming click.
+    pub power_armed: Option<usize>,
     /// Top of the highlight bar in list pixels (scroll not applied).
     pub highlight_y: f32,
     pub highlight_alpha: f32,
@@ -49,6 +56,7 @@ pub unsafe fn draw(cv: &Canvas<'_>, sc: &Scene<'_>) {
     draw_header(cv, sc);
     draw_list(cv, sc);
     draw_scrollbar(cv, sc);
+    draw_footer(cv, sc);
 }
 
 /// Very faint horizontal lines, like the bar's CRT texture.
@@ -273,6 +281,44 @@ fn badge_letter(name: &str) -> String {
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect())
         .unwrap_or_else(|| "#".to_string())
+}
+
+/// The power buttons under the list: a separator with a magenta accent at its end (mirroring the
+/// cyan one under the header), then LOCK / LOGOUT / SLEEP / RESTART / SHUTDOWN. A button that
+/// needs confirmation turns magenta and asks "SURE?" until it is clicked again or times out.
+unsafe fn draw_footer(cv: &Canvas<'_>, sc: &Scene<'_>) {
+    let s = sc.scale;
+    let top = sc.list_top + sc.view_h + sc.offset;
+    let left = sc.pad + 4.0 * s;
+    let right = sc.width - sc.pad - 4.0 * s;
+    let y = top + 3.0 * s;
+    cv.line(left, y, right, y, s, theme::BORDER, 1.0);
+    cv.line(right - 36.0 * s, y, right, y, 4.0 * s, theme::MAGENTA, 0.2);
+    cv.line(right - 36.0 * s, y, right, y, 1.5 * s, theme::MAGENTA, 1.0);
+
+    for (index, action) in Action::ALL.iter().enumerate() {
+        let (l, t, r, b) = sc.buttons[index];
+        let rect = Rect::new(l, t, r, b).shifted(sc.offset);
+        let glow = sc.power_glow[index];
+        let armed = sc.power_armed == Some(index);
+        let accent = if armed { theme::MAGENTA } else { theme::CYAN };
+        let lit = if armed { 1.0 } else { glow };
+
+        let cut = theme::CUT * 0.7 * s;
+        if let Some(shape) = cv.chamfer(rect, cut, cut) {
+            cv.fill_geo(&shape, mix(theme::TRACK, theme::PANEL_HI, lit), 1.0);
+            cv.glow_geo(&shape, accent, 0.5 * lit, s);
+            cv.stroke_geo(&shape, mix(theme::BORDER, accent, lit), 1.0, s);
+        }
+        let label = if armed { "SURE?" } else { action.label() };
+        cv.text(
+            label,
+            &cv.fonts.tag_center,
+            rect,
+            mix(theme::TEXT_MID, accent, lit),
+            1.0,
+        );
+    }
 }
 
 unsafe fn draw_scrollbar(cv: &Canvas<'_>, sc: &Scene<'_>) {

@@ -50,6 +50,8 @@ use crate::apps::{self, App};
 use crate::gfx::Gfx;
 use crate::menu_list::{self, Row};
 use crate::menu_math as math;
+use crate::power;
+use crate::power_logic::{self, Confirm};
 use crate::render_menu;
 use crate::theme;
 use crate::usage::Usage;
@@ -139,6 +141,10 @@ struct Popup {
     /// True after a key press, false after the pointer moves. While true the pointer does not
     /// steal the highlight (a still mouse resting over the list must not undo arrow-key moves).
     keyboard_mode: bool,
+    /// The power buttons in the footer: which one waits for a confirming click, and how lit
+    /// each is (0 = idle, 1 = pointer over it).
+    power: Confirm,
+    power_glow: [f32; power_logic::COUNT],
     /// The highlight bar follows the focused row with a spring (in list pixels, scroll excluded).
     highlight_y: Spring,
     highlight_alpha: f32,
@@ -170,8 +176,42 @@ impl Popup {
         theme::POPUP_PAD * self.scale
     }
 
+    /// Everything below the list: separator and power buttons.
+    fn footer_h(&self) -> f32 {
+        theme::POPUP_FOOTER * self.scale
+    }
+
     fn view_h(&self) -> f32 {
-        math::view_height(self.full_h, self.list_top(), self.pad())
+        math::view_height(self.full_h, self.list_top(), self.footer_h())
+    }
+
+    /// Rectangle of power button `index` in content coordinates (before the slide-in offset).
+    fn button_rect(&self, index: usize) -> (f32, f32, f32, f32) {
+        let s = self.scale;
+        math::footer_button(
+            index,
+            power_logic::COUNT,
+            self.pad(),
+            self.width - self.pad(),
+            self.list_top() + self.view_h() + 10.0 * s,
+            theme::POPUP_BUTTON_H * s,
+            theme::POPUP_BUTTON_GAP * s,
+        )
+    }
+
+    fn button_under_mouse(&self) -> Option<usize> {
+        let (x, y) = self.mouse?;
+        let s = self.scale;
+        math::footer_button_at(
+            x,
+            y - self.content_offset(),
+            power_logic::COUNT,
+            self.pad(),
+            self.width - self.pad(),
+            self.list_top() + self.view_h() + 10.0 * s,
+            theme::POPUP_BUTTON_H * s,
+            theme::POPUP_BUTTON_GAP * s,
+        )
     }
 
     fn max_scroll(&self) -> f32 {
@@ -275,13 +315,26 @@ impl Popup {
         }
         self.highlight_y.update(dt);
         let alpha_target = if self.focus.is_some() { 1.0 } else { 0.0 };
-        let fading = approach(&mut self.highlight_alpha, alpha_target, 18.0, dt);
+        let mut fading = approach(&mut self.highlight_alpha, alpha_target, 18.0, dt);
+
+        // Power buttons light up under the pointer; an armed one gives up after a few seconds.
+        let hovered_button = self.button_under_mouse();
+        for index in 0..power_logic::COUNT {
+            let target = if hovered_button == Some(index) {
+                1.0
+            } else {
+                0.0
+            };
+            fading |= approach(&mut self.power_glow[index], target, 16.0, dt);
+        }
+        self.power.tick(dt);
 
         let destroy = self.closing && self.open.value <= 0.01;
         let animating = !self.open.settled(0.002)
             || !self.scroll.settled(0.3)
             || !self.highlight_y.settled(0.3)
-            || fading;
+            || fading
+            || self.power.armed().is_some();
 
         let h = self.window_height().round() as i32;
         let y = match self.edge {
@@ -319,6 +372,9 @@ impl Popup {
             scroll: self.scroll.value,
             max_scroll: self.max_scroll(),
             focus: self.focus,
+            buttons: std::array::from_fn(|index| self.button_rect(index)),
+            power_glow: self.power_glow,
+            power_armed: self.power.armed(),
             highlight_y: self.highlight_y.value,
             highlight_alpha: self.highlight_alpha,
         };
@@ -463,7 +519,7 @@ unsafe fn try_open(bar: HWND, edge: Edge) -> Result<()> {
         rows.len(),
         theme::POPUP_ROW * s,
         theme::POPUP_HEADER * s,
-        pad,
+        theme::POPUP_FOOTER * s,
         max_h,
     );
     let width = theme::POPUP_WIDTH * s;
@@ -525,6 +581,8 @@ unsafe fn try_open(bar: HWND, edge: Edge) -> Result<()> {
         mouse: None,
         focus: None,
         keyboard_mode: false,
+        power: Confirm::default(),
+        power_glow: [0.0; power_logic::COUNT],
         highlight_y: Spring::new(0.0),
         highlight_alpha: 0.0,
         last_frame: Instant::now(),
@@ -725,16 +783,47 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
     request_frame(hwnd);
 }
 
+/// What a left click landed on.
+enum Hit {
+    Power(usize),
+    App(App),
+    Nothing,
+}
+
 unsafe fn on_click(hwnd: HWND) {
-    // Find the app under the pointer, then drop the borrow before launching anything.
-    let chosen = with_state(|popup| {
+    // Work out what was clicked, then drop the borrow before launching anything.
+    let hit = with_state(|popup| {
         popup.keyboard_mode = false;
-        popup
+        if let Some(index) = popup.button_under_mouse() {
+            return Hit::Power(index);
+        }
+        // Any click away from the armed button calls the confirmation off.
+        popup.power.cancel();
+        match popup
             .row_under_mouse()
             .and_then(|row| popup.rows[row].app().cloned())
-    })
-    .flatten();
-    launch_chosen(hwnd, chosen);
+        {
+            Some(app) => Hit::App(app),
+            None => Hit::Nothing,
+        }
+    });
+    match hit {
+        Some(Hit::Power(index)) => press_power(hwnd, index),
+        Some(Hit::App(app)) => launch_chosen(hwnd, Some(app)),
+        Some(Hit::Nothing) | None => request_frame(hwnd),
+    }
+}
+
+/// A power button was clicked: arm it, or (second click / harmless action) run it.
+unsafe fn press_power(hwnd: HWND, index: usize) {
+    let action = with_state(|popup| popup.power.press(index)).flatten();
+    if let Some(action) = action {
+        if let Err(message) = power::run(action) {
+            log(&format!("start menu: {message}"));
+        }
+        begin_close();
+    }
+    request_frame(hwnd);
 }
 
 /// Launch `chosen` (if any): remember it as recent, start it, close the popup.
@@ -819,6 +908,12 @@ unsafe fn on_char(hwnd: HWND, code: u32) {
 /// Special keys: Esc, Up, Down, Enter, Ctrl+P.
 unsafe fn on_key(hwnd: HWND, key: u16) {
     if key == VK_ESCAPE.0 {
+        // An armed power button is called off first, before the search is touched.
+        let disarmed = with_state(|popup| popup.power.cancel()).unwrap_or(false);
+        if disarmed {
+            request_frame(hwnd);
+            return;
+        }
         // First Esc clears the search, a second one closes the menu.
         let cleared = with_state(|popup| {
             if popup.query.is_empty() {
