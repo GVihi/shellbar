@@ -2,16 +2,53 @@
 //! so it can be unit-tested anywhere. All values are physical pixels in the popup's *content*
 //! coordinates: (0, 0) is the top-left of the fully revealed popup.
 
-/// Height of the fully revealed popup: header + all rows + bottom padding, capped at `max_h`.
-/// Never smaller than the header plus one row, so an empty list still has a body.
-pub fn popup_height(count: usize, row_h: f32, header_h: f32, pad: f32, max_h: f32) -> f32 {
-    let wanted = header_h + pad + count.max(1) as f32 * row_h;
-    wanted.min(max_h.max(header_h + pad + row_h))
+/// Height of the fully revealed popup: header + all rows + the strip below the list (`bottom`,
+/// the power buttons), capped at `max_h`. Never smaller than the header plus one row, so an
+/// empty list still has a body.
+pub fn popup_height(count: usize, row_h: f32, header_h: f32, bottom: f32, max_h: f32) -> f32 {
+    let wanted = header_h + bottom + count.max(1) as f32 * row_h;
+    wanted.min(max_h.max(header_h + bottom + row_h))
 }
 
 /// Height of the scrolling list area inside a popup of height `full_h`.
-pub fn view_height(full_h: f32, header_h: f32, pad: f32) -> f32 {
-    (full_h - header_h - pad).max(0.0)
+pub fn view_height(full_h: f32, header_h: f32, bottom: f32) -> f32 {
+    (full_h - header_h - bottom).max(0.0)
+}
+
+/// Rectangle `(left, top, right, bottom)` of footer button `index` of `count`, laid out evenly
+/// between `x0` and `x1` with `gap` between neighbours. The renderer and the hit test both use
+/// this, so what is drawn is what can be clicked.
+pub fn footer_button(
+    index: usize,
+    count: usize,
+    x0: f32,
+    x1: f32,
+    top: f32,
+    height: f32,
+    gap: f32,
+) -> (f32, f32, f32, f32) {
+    let count = count.max(1);
+    let width = ((x1 - x0) - gap * (count - 1) as f32) / count as f32;
+    let left = x0 + index as f32 * (width + gap);
+    (left, top, left + width, top + height)
+}
+
+/// Which footer button is under `(x, y)`.
+#[allow(clippy::too_many_arguments)]
+pub fn footer_button_at(
+    x: f32,
+    y: f32,
+    count: usize,
+    x0: f32,
+    x1: f32,
+    top: f32,
+    height: f32,
+    gap: f32,
+) -> Option<usize> {
+    (0..count).find(|&index| {
+        let (l, t, r, b) = footer_button(index, count, x0, x1, top, height, gap);
+        x >= l && x < r && y >= t && y < b
+    })
 }
 
 /// How far the list can scroll (0 when everything fits).
@@ -114,6 +151,33 @@ mod tests {
         assert_eq!(row_at(0.0, 51.0, 34.0, 10), Some(1));
         // Below the last row there is nothing.
         assert_eq!(row_at(340.0, 0.0, 34.0, 10), None);
+    }
+
+    #[test]
+    fn footer_buttons_fill_the_width_evenly() {
+        // 5 buttons between x=10 and x=310 with 5 gaps of 5: (300 - 4*5) / 5 = 56 each.
+        let first = footer_button(0, 5, 10.0, 310.0, 100.0, 30.0, 5.0);
+        assert_eq!(first, (10.0, 100.0, 66.0, 130.0));
+        let second = footer_button(1, 5, 10.0, 310.0, 100.0, 30.0, 5.0);
+        assert_eq!(second.0, 71.0);
+        let last = footer_button(4, 5, 10.0, 310.0, 100.0, 30.0, 5.0);
+        assert_eq!(last.2, 310.0);
+    }
+
+    #[test]
+    fn footer_hit_test_matches_the_rectangles() {
+        let at = |x, y| footer_button_at(x, y, 5, 10.0, 310.0, 100.0, 30.0, 5.0);
+        assert_eq!(at(11.0, 101.0), Some(0));
+        assert_eq!(at(65.9, 129.0), Some(0));
+        // In the gap between the first two buttons: nothing.
+        assert_eq!(at(68.0, 110.0), None);
+        assert_eq!(at(100.0, 110.0), Some(1));
+        assert_eq!(at(309.0, 110.0), Some(4));
+        // Above, below and beside the strip.
+        assert_eq!(at(100.0, 99.0), None);
+        assert_eq!(at(100.0, 130.0), None);
+        assert_eq!(at(5.0, 110.0), None);
+        assert_eq!(at(310.0, 110.0), None);
     }
 
     #[test]

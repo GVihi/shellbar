@@ -26,7 +26,9 @@ replace Explorer as the shell.
 Controls: left-click a task button to focus it (click again to minimise, click when minimised to restore),
 middle-click closes that window, left-click `>_` opens the start menu (type to search, Up/Down + Enter or click to launch;
 right-click a row or Ctrl+P pins it, the last few launches are listed under RECENT; Esc clears the search,
-then closes; clicking away closes too), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
+then closes; clicking away closes too). The strip under the list has the power buttons: LOCK and SLEEP run
+at once, LOGOUT / RESTART / SHUTDOWN turn magenta and ask "SURE?" - click again within 3 seconds to run them
+(Esc or clicking elsewhere calls it off), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
 Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds have no console.
@@ -63,6 +65,8 @@ src/entry.rs            the App type (name + id) and its launch target
 src/fuzzy.rs            fuzzy scoring for the search box (pure, unit-tested)
 src/usage.rs            pinned and recent apps, saved in %LOCALAPPDATA%\ShellBar\startmenu.txt
 src/menu_list.rs        which rows to show: sections or ranked results; keyboard selection
+src/power_logic.rs      the power actions and their click-again-to-confirm rule (pure, unit-tested)
+src/power.rs            runs them: LockWorkStation, SetSuspendState, shutdown.exe
 src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it
 src/tasks.rs            which windows get a button (+ titles and icons)
 src/geom.rs, util.rs    Rect, DPI scaling, file logger

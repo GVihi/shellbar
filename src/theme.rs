@@ -62,6 +62,10 @@ pub const POPUP_MAX_HEIGHT: f32 = 520.0;
 pub const POPUP_HEADER: f32 = 46.0;
 pub const POPUP_PAD: f32 = 10.0;
 pub const POPUP_ROW: f32 = 34.0;
+/// Everything below the list: the separator, the power buttons and their padding.
+pub const POPUP_FOOTER: f32 = 54.0;
+pub const POPUP_BUTTON_H: f32 = 32.0;
+pub const POPUP_BUTTON_GAP: f32 = 5.0;
 
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;

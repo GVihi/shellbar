@@ -16,6 +16,8 @@ mod gfx;
 mod menu_list;
 mod menu_math;
 mod model;
+mod power;
+mod power_logic;
 mod render;
 mod render_menu;
 mod startmenu;
