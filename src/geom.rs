@@ -15,10 +15,6 @@ impl Rect {
         Rect { l, t, r, b }
     }
 
-    pub fn w(&self) -> f32 {
-        self.r - self.l
-    }
-
     pub fn h(&self) -> f32 {
         self.b - self.t
     }
