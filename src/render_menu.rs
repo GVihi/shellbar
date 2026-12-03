@@ -7,7 +7,7 @@
 //! the window is still sliding out (see `menu_math::content_offset`).
 
 use crate::appbar::Edge;
-use crate::apps::App;
+use crate::apps::{self, App};
 use crate::geom::Rect;
 use crate::gfx::Canvas;
 use crate::menu_list::Row;
@@ -234,8 +234,9 @@ unsafe fn draw_section(cv: &Canvas<'_>, s: f32, row: Rect, title: &str) {
 }
 
 unsafe fn draw_row(cv: &Canvas<'_>, s: f32, row: Rect, app: &App, pinned: bool, near: f32) {
-    // Letter badge. Real app icons are a later step; the first letter keeps rows recognisable.
-    let size = 22.0 * s;
+    // The app's icon sits in a chamfered neon frame that lights up with the highlight. Until the
+    // icon has loaded (or if the app has none) the frame shows the name's first letter instead.
+    let size = 26.0 * s;
     let x = row.l + 10.0 * s;
     let y = row.t + (row.h() - size) / 2.0;
     let badge = Rect::new(x, y, x + size, y + size);
@@ -243,13 +244,26 @@ unsafe fn draw_row(cv: &Canvas<'_>, s: f32, row: Rect, app: &App, pinned: bool, 
         cv.fill_geo(&shape, mix(theme::TRACK, theme::PANEL_HI, near), 1.0);
         cv.stroke_geo(&shape, mix(theme::BORDER, theme::CYAN, near), 1.0, s);
     }
-    cv.text(
-        &badge_letter(&app.name),
-        &cv.fonts.tag_center,
-        badge,
-        mix(theme::TEXT_DIM, theme::CYAN, near),
-        1.0,
-    );
+
+    // Whole pixels, centred in the frame, so the icon stays crisp.
+    let px = (theme::ICON_SIZE * s).round().max(16.0);
+    let ix = (badge.l + (size - px) / 2.0).round();
+    let iy = (badge.t + (size - px) / 2.0).round();
+    let icon_rect = Rect::new(ix, iy, ix + px, iy + px);
+    // Slightly dimmed at rest so the list stays calm; full brightness under the highlight.
+    let icon_opacity = 0.8 + 0.2 * near;
+    let drawn = cv.app_icon(&app.id, icon_rect, icon_opacity, || unsafe {
+        apps::icon_bitmap(app, px as u32)
+    });
+    if !drawn {
+        cv.text(
+            &badge_letter(&app.name),
+            &cv.fonts.tag_center,
+            badge,
+            mix(theme::TEXT_DIM, theme::CYAN, near),
+            1.0,
+        );
+    }
 
     // Pinned apps carry a small magenta marker at the right end of the row.
     let mut text_right = row.r - 8.0 * s;

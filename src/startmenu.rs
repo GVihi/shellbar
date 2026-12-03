@@ -620,8 +620,15 @@ unsafe extern "system" fn wnd_proc(
 ) -> LRESULT {
     match message {
         WM_PAINT => {
-            with_state(|popup| popup.paint(hwnd));
+            let icons_pending = with_state(|popup| {
+                popup.paint(hwnd);
+                popup.gfx.app_icons_pending()
+            })
+            .unwrap_or(false);
             let _ = ValidateRect(Some(hwnd), None);
+            if icons_pending {
+                request_frame(hwnd);
+            }
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
@@ -740,9 +747,15 @@ unsafe fn on_frame(hwnd: HWND) {
         height,
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
-    with_state(|popup| popup.paint(hwnd));
+    // Icons are fetched a few per frame; while some are still waiting, keep the timer running so
+    // the list fills in even though nothing else is animating.
+    let icons_pending = with_state(|popup| {
+        popup.paint(hwnd);
+        popup.gfx.app_icons_pending()
+    })
+    .unwrap_or(false);
 
-    if !step.keep_going {
+    if !step.keep_going && !icons_pending {
         let _ = KillTimer(Some(hwnd), FRAME_TIMER);
         with_state(|popup| popup.frame_timer = false);
     }

@@ -8,11 +8,14 @@
 
 use std::ffi::c_void;
 
-use windows::core::{w, PCWSTR, PWSTR};
+use windows::core::{w, Interface, PCWSTR, PWSTR};
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, ShellExecuteW,
-    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, IEnumShellItems, IShellItem, IShellItemImageFactory,
+    SHCreateItemFromParsingName, ShellExecuteW, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -82,6 +85,29 @@ unsafe fn display_name(
     let text = raw.to_string().ok();
     CoTaskMemFree(Some(raw.0 as *const c_void));
     text
+}
+
+/// The app's icon as a `px` x `px` GDI bitmap (32-bit with alpha), asked from the shell the same
+/// way Explorer's own Start menu does. This works for classic and Store apps alike (Store apps
+/// get their tile logo). The caller owns the bitmap and must `DeleteObject` it.
+///
+/// `None` if the shell has no icon for the entry. Can take a few milliseconds the first time, so
+/// call it lazily (only for rows that are on screen), not for the whole list.
+pub unsafe fn icon_bitmap(app: &App, px: u32) -> Option<HBITMAP> {
+    let target: Vec<u16> = app
+        .launch_target()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let item: IShellItem =
+        SHCreateItemFromParsingName(PCWSTR(target.as_ptr()), None::<&IBindCtx>).ok()?;
+    let factory: IShellItemImageFactory = item.cast().ok()?;
+    let size = SIZE {
+        cx: px as i32,
+        cy: px as i32,
+    };
+    // ICONONLY: never a thumbnail, and no slow "generate a preview" path.
+    factory.GetImage(size, SIIGBF_ICONONLY).ok()
 }
 
 /// Start an app from the list. Returns `Err` with a readable message if Windows refuses.
