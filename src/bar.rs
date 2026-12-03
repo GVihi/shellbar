@@ -42,8 +42,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::anim::ease_out_cubic;
 use crate::appbar::{self, Edge};
+use crate::apps::{self, App};
 use crate::gfx::Gfx;
-use crate::model::{Hit, Layout, Model};
+use crate::model::{Hit, Layout, Model, SlotAction};
+use crate::pins;
 use crate::render;
 use crate::startmenu;
 use crate::stats::Sampler;
@@ -275,8 +277,15 @@ unsafe extern "system" fn wnd_proc(
 
     match message {
         WM_PAINT => {
-            with_state(|state| state.paint(hwnd));
+            let icons_pending = with_state(|state| {
+                state.paint(hwnd);
+                state.gfx.app_icons_pending()
+            })
+            .unwrap_or(false);
             let _ = ValidateRect(Some(hwnd), None);
+            if icons_pending {
+                request_frame(hwnd);
+            }
             LRESULT(0)
         }
         // We paint the whole client area ourselves; skipping the erase avoids flicker.
@@ -305,9 +314,12 @@ unsafe extern "system" fn wnd_proc(
                 }
                 // One-shot, shortly after startup: read the app list now so the first click on
                 // the menu button doesn't pay for it.
+                // Pinned apps need that same list, so they are switched on right after it.
                 WARM_TIMER => {
                     let _ = KillTimer(Some(hwnd), WARM_TIMER);
                     startmenu::warm_up();
+                    pins::enable();
+                    refresh(hwnd);
                 }
                 _ => {}
             }
@@ -404,8 +416,13 @@ unsafe fn request_frame(hwnd: HWND) {
 
 unsafe fn on_frame(hwnd: HWND) {
     let keep_going = with_state(|state| state.step()).unwrap_or(false);
-    with_state(|state| state.paint(hwnd));
-    if !keep_going {
+    // App icons (pinned buttons) are fetched a few per frame; keep going until they are all in.
+    let icons_pending = with_state(|state| {
+        state.paint(hwnd);
+        state.gfx.app_icons_pending()
+    })
+    .unwrap_or(false);
+    if !keep_going && !icons_pending {
         let _ = KillTimer(Some(hwnd), FRAME_TIMER);
         with_state(|state| state.frame_timer = false);
     }
@@ -427,6 +444,9 @@ unsafe fn on_tick(hwnd: HWND) {
 
     if poll {
         refresh(hwnd);
+    } else if pins::reload_if_changed() {
+        // The start menu pinned or unpinned something: show it without waiting for the next poll.
+        refresh(hwnd);
     }
     request_frame(hwnd);
 }
@@ -446,11 +466,17 @@ unsafe fn position(hwnd: HWND) {
 
 /// Re-read the window list and focus. The model decides whether anything changed.
 unsafe fn refresh(hwnd: HWND) {
-    // Enumerating sends messages to other windows, so do it with no borrow held.
-    let tasks = tasks::list(hwnd);
+    // Pinned apps: re-read them if the start menu changed them. This can enumerate the app list,
+    // so like the window enumeration below it runs with no borrow held.
+    pins::reload_if_changed();
+    let specs = pins::specs();
+
+    // Enumerating sends messages to other windows, so do it with no borrow held. Windows are only
+    // identified (AppUserModelID, exe) when there are pins to match them against.
+    let tasks = tasks::list(hwnd, !specs.is_empty());
     let foreground = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
 
-    let changed = with_state(|state| state.model.sync(&tasks, foreground)).unwrap_or(false);
+    let changed = with_state(|state| state.model.sync(&tasks, foreground, &specs)).unwrap_or(false);
     if changed {
         request_frame(hwnd);
     }
@@ -524,14 +550,30 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     match (message, hit) {
         (WM_LBUTTONUP, Hit::Menu) => startmenu::toggle(hwnd, edge),
         (WM_RBUTTONUP, _) => show_menu(hwnd, edge),
-        (WM_LBUTTONUP, Hit::Task(target)) => {
-            toggle_window(target);
-            // Focus changes land a moment later; look again shortly after.
-            SetTimer(Some(hwnd), REFRESH_TIMER, 150, None);
+        (WM_LBUTTONUP, Hit::Slot(id)) => {
+            // Copy the action out so no borrow is held while Win32 runs.
+            match with_state(|state| state.model.slot_action(id)) {
+                Some(SlotAction::Window(target)) => {
+                    toggle_window(target);
+                    // Focus changes land a moment later; look again shortly after.
+                    SetTimer(Some(hwnd), REFRESH_TIMER, 150, None);
+                }
+                // A pinned app that is not running: start it. Its button picks up the window
+                // when it appears (the shell hook and the periodic poll both look for it).
+                Some(SlotAction::Launch(app)) => {
+                    launch_app(&app);
+                    SetTimer(Some(hwnd), REFRESH_TIMER, 600, None);
+                }
+                Some(SlotAction::Nothing) | None => {}
+            }
         }
-        (WM_MBUTTONUP, Hit::Task(target)) => {
-            let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
-            SetTimer(Some(hwnd), REFRESH_TIMER, 300, None);
+        (WM_MBUTTONUP, Hit::Slot(id)) => {
+            if let Some(SlotAction::Window(target)) =
+                with_state(|state| state.model.slot_action(id))
+            {
+                let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
+                SetTimer(Some(hwnd), REFRESH_TIMER, 300, None);
+            }
         }
         (WM_LBUTTONUP, Hit::Stats) => launch("taskmgr.exe", false),
         _ => {}
@@ -593,6 +635,13 @@ unsafe fn show_menu(hwnd: HWND, edge: Edge) {
             let _ = DestroyWindow(hwnd);
         }
         _ => {}
+    }
+}
+
+/// Start a pinned app the same way the start menu does.
+fn launch_app(app: &App) {
+    if let Err(message) = apps::launch(app) {
+        log(&message);
     }
 }
 

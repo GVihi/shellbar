@@ -31,6 +31,13 @@ at once, LOGOUT / RESTART / SHUTDOWN turn magenta and ask "SURE?" - click again 
 (Esc or clicking elsewhere calls it off), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
+**Pinned apps:** pin an app in the start menu (right-click a row or Ctrl+P) and it gets a button at the left of
+the bar. While the app is not running it is a small, dimmed icon button; click it to launch. When the app opens
+a window, the same button grows into that window's button (click to focus or minimise, middle-click to close),
+and when the window closes it shrinks back to the launcher. Pinned buttons stay in pin order, before the
+other windows. A second window of a pinned app gets its own plain button. Pins are loaded a couple of
+seconds after startup (they need the app list) and follow changes made in the start menu within a second.
+
 **Windows key:** a lone press of the Windows key (down and up with nothing in between) opens the start menu
 instead of Windows' own; pressing it again closes it. Combos (Win+E, Win+Shift+S, Win+L ...) are never touched.
 It works through a keyboard hook that only listens and never swallows a key, plus a harmless unassigned
@@ -70,6 +77,8 @@ src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
 src/entry.rs            the App type (name + id) and its launch target
 src/fuzzy.rs            fuzzy scoring for the search box (pure, unit-tested)
 src/usage.rs            pinned and recent apps, saved in %LOCALAPPDATA%\ShellBar\startmenu.txt
+src/pins.rs             the pinned apps for the bar: reloads when the file changes, resolves each pin's exe
+src/pin_match.rs        which window belongs to which pin (AppUserModelID or exe path; pure, unit-tested)
 src/menu_list.rs        which rows to show: sections or ranked results; keyboard selection
 src/winkey_logic.rs     what counts as a lone Windows-key press (pure, unit-tested)
 src/winkey.rs           the low-level keyboard hook; a lone Win press opens the start menu

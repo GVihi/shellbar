@@ -99,6 +99,15 @@ fn cached_apps() -> Vec<App> {
     apps
 }
 
+/// Look apps up by id in the (cached) app list, keeping the order of `ids`. Ids that are no
+/// longer installed are left out.
+pub fn apps_by_id(ids: &[String]) -> Vec<App> {
+    let all = cached_apps();
+    ids.iter()
+        .filter_map(|id| all.iter().find(|app| &app.id == id).cloned())
+        .collect()
+}
+
 /// Fill the app cache ahead of the first open. Called once shortly after the bar starts.
 pub fn warm_up() {
     let _ = cached_apps();
