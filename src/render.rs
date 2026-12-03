@@ -31,7 +31,36 @@ pub unsafe fn draw(
     for (chip, rect) in &lay.chips {
         draw_stat(cv, model, *chip, *rect);
     }
+    draw_volume(cv, model, lay.volume);
     draw_clock(cv, lay.clock);
+}
+
+/// The volume chip: percentage and a thin level line. Magenta while muted.
+unsafe fn draw_volume(cv: &Canvas<'_>, model: &Model, r: Rect) {
+    let s = cv.scale;
+    let muted = model.volume.is_some_and(|v| v.muted);
+    let color = if muted { theme::MAGENTA } else { theme::CYAN };
+    chip_frame(cv, r, model.volume_hover, color);
+
+    let pad = 9.0 * s;
+    let label = Rect::new(r.l, r.t + 3.0 * s, r.r, r.t + 15.0 * s);
+    let name = if muted { "MUTE" } else { "VOL" };
+    cv.text(name, &cv.fonts.tag_center, label, theme::TEXT_DIM, 1.0);
+    let value = match model.volume {
+        Some(volume) => format!("{}%", volume.percent()),
+        None => "--".to_string(),
+    };
+    let row = Rect::new(r.l + pad, r.t + 14.0 * s, r.r - pad, r.b - 8.0 * s);
+    cv.text(&value, &cv.fonts.tag_center, row, color, 1.0);
+
+    let y = r.b - 5.5 * s;
+    let (x0, x1) = (r.l + pad, r.r - pad);
+    cv.line(x0, y, x1, y, 2.0 * s, theme::TRACK, 1.0);
+    if let Some(volume) = model.volume {
+        let end = x0 + (x1 - x0) * volume.level.clamp(0.0, 1.0);
+        let strength = if muted { 0.4 } else { 1.0 };
+        cv.line(x0, y, end, y, 2.0 * s, color, strength);
+    }
 }
 
 /// Very faint horizontal lines, like a CRT. Cheap and gives the flat background some texture.

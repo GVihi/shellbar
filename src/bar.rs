@@ -34,13 +34,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
     GA_ROOTOWNER, IDC_ARROW, MA_NOACTIVATE, MSG, SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::anim::ease_out_cubic;
 use crate::appbar::{self, Edge};
 use crate::apps::{self, App};
+use crate::audio;
 use crate::context_math::MenuCommand;
 use crate::context_menu;
 use crate::gfx::Gfx;
@@ -52,6 +53,8 @@ use crate::stats::Sampler;
 use crate::tasks;
 use crate::theme;
 use crate::util::{log, scale};
+use crate::volume_flyout;
+use crate::volume_logic;
 use crate::winkey;
 
 /// Callback message the shell sends us about appbar events (e.g. another appbar moved).
@@ -98,9 +101,12 @@ impl State {
         let mut sampler = Sampler::new();
         let mut model = Model::new(dpi);
         model.stats = sampler.sample();
+        let gfx = Gfx::new(dpi)?;
+        // After `Gfx`, which initialises COM.
+        model.volume = audio::read();
         Ok(State {
             edge,
-            gfx: Gfx::new(dpi)?,
+            gfx,
             model,
             sampler,
             width: 0.0,
@@ -348,6 +354,7 @@ unsafe extern "system" fn wnd_proc(
                 winkey::OPEN => {
                     if let Some(edge) = with_state(|state| state.edge) {
                         context_menu::close();
+                        volume_flyout::close();
                         startmenu::toggle(hwnd, edge);
                     }
                 }
@@ -359,6 +366,17 @@ unsafe extern "system" fn wnd_proc(
             if let Some(command) = MenuCommand::from_index(wparam.0) {
                 run_menu_command(hwnd, command);
             }
+            LRESULT(0)
+        }
+        volume_flyout::WM_VOLUME_CHANGED => {
+            refresh_volume(hwnd);
+            LRESULT(0)
+        }
+        // Scrolling over the volume chip changes the volume.
+        WM_MOUSEWHEEL => {
+            // The wheel delta is the high word of WPARAM, signed, in multiples of 120.
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            on_wheel(hwnd, f32::from(delta) / 120.0);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
@@ -381,6 +399,7 @@ unsafe extern "system" fn wnd_proc(
             let _ = KillTimer(Some(hwnd), TICK_TIMER);
             let _ = KillTimer(Some(hwnd), FRAME_TIMER);
             context_menu::destroy();
+            volume_flyout::destroy();
             winkey::uninstall();
             let _ = DeregisterShellHookWindow(hwnd);
             appbar::unregister(hwnd);
@@ -431,6 +450,36 @@ unsafe fn on_frame(hwnd: HWND) {
     }
 }
 
+/// Re-read the system volume and redraw the chip if it changed.
+unsafe fn refresh_volume(hwnd: HWND) {
+    // Read with no borrow held: Core Audio is COM.
+    let volume = audio::read();
+    let changed = with_state(|state| {
+        let changed = state.model.volume != volume;
+        state.model.volume = volume;
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        request_frame(hwnd);
+    }
+}
+
+unsafe fn on_wheel(hwnd: HWND, steps: f32) {
+    let volume = with_state(|state| {
+        (state.model.hover == Hit::Volume)
+            .then_some(state.model.volume)
+            .flatten()
+    })
+    .flatten();
+    if let Some(volume) = volume {
+        if let Err(error) = audio::set_level(volume_logic::stepped(volume.level, steps)) {
+            log(&format!("setting the volume failed: {error}"));
+        }
+        refresh_volume(hwnd);
+    }
+}
+
 /// Once a second: new stats and a repaint for the clock; every fifth tick also re-poll the
 /// window list in case a shell-hook notification was missed.
 unsafe fn on_tick(hwnd: HWND) {
@@ -444,6 +493,9 @@ unsafe fn on_tick(hwnd: HWND) {
         state.tick % 5 == 0
     })
     .unwrap_or(false);
+
+    // Media keys and other apps change the volume behind our back.
+    refresh_volume(hwnd);
 
     if poll {
         refresh(hwnd);
@@ -548,6 +600,10 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     // here dismisses it, except a left click on the menu button, which toggles it. The right-click
     // menu is dismissed the same way (a right click reopens it at the new position).
     context_menu::close();
+    // The volume flyout likewise, except for a left click on its chip, which toggles it.
+    if !matches!((message, hit), (WM_LBUTTONUP, Hit::Volume)) {
+        volume_flyout::close();
+    }
     if !matches!((message, hit), (WM_LBUTTONUP, Hit::Menu)) {
         startmenu::close();
     }
@@ -555,6 +611,11 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     match (message, hit) {
         (WM_LBUTTONUP, Hit::Menu) => startmenu::toggle(hwnd, edge),
         (WM_RBUTTONUP, _) => context_menu::open(hwnd, edge),
+        (WM_LBUTTONUP, Hit::Volume) => {
+            if let Some(right) = with_state(|state| state.layout().volume.r) {
+                volume_flyout::toggle(hwnd, edge, right);
+            }
+        }
         (WM_LBUTTONUP, Hit::Slot(id)) => {
             // Copy the action out so no borrow is held while Win32 runs.
             match with_state(|state| state.model.slot_action(id)) {

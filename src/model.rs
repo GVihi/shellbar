@@ -16,6 +16,7 @@ use crate::pin_match::window_matches;
 use crate::stats::Stats;
 use crate::tasks::Task;
 use crate::theme;
+use crate::volume_logic::Volume;
 
 /// How long the neon sweep along the bar edge takes, and how often it repeats.
 const SCAN_SECONDS: f32 = 1.4;
@@ -33,6 +34,7 @@ pub enum Hit {
     None,
     Menu,
     Stats,
+    Volume,
     /// A task button, by `Slot::id`. (Not by window: a pinned button has no window while its app
     /// is not running.)
     Slot(u64),
@@ -151,6 +153,7 @@ pub struct Layout {
     pub bottom: f32,
     pub menu: Rect,
     pub clock: Rect,
+    pub volume: Rect,
     pub chips: Vec<(Chip, Rect)>,
     pub tasks_left: f32,
     pub tasks_right: f32,
@@ -172,13 +175,21 @@ impl Layout {
             bottom,
         );
 
-        // Stat chips sit left of the clock; build right-to-left, then restore reading order.
+        // The volume chip sits next to the clock.
+        let volume = Rect::new(
+            clock.l - gap - theme::VOLUME_WIDTH * s,
+            top,
+            clock.l - gap,
+            bottom,
+        );
+
+        // Stat chips sit left of the volume chip; build right-to-left, then restore reading order.
         let kinds: &[Chip] = if has_battery {
             &[Chip::Cpu, Chip::Ram, Chip::Bat]
         } else {
             &[Chip::Cpu, Chip::Ram]
         };
-        let mut right = clock.l - gap;
+        let mut right = volume.l - gap;
         let mut chips = Vec::with_capacity(kinds.len());
         for &kind in kinds.iter().rev() {
             let rect = Rect::new(right - theme::STAT_WIDTH * s, top, right, bottom);
@@ -193,6 +204,7 @@ impl Layout {
             bottom,
             menu,
             clock,
+            volume,
             chips,
             tasks_left: menu.r + gap * 2.0,
             tasks_right: right - gap,
@@ -207,6 +219,9 @@ pub struct Model {
     pub foreground: HWND,
     pub hover: Hit,
     pub stats: Stats,
+    /// The system volume; `None` when there is no output device.
+    pub volume: Option<Volume>,
+    pub volume_hover: f32,
     /// Smoothed copies of the stats, so numbers and gauges glide instead of jumping.
     pub cpu: f32,
     pub ram: f32,
@@ -234,6 +249,8 @@ impl Model {
             foreground: HWND::default(),
             hover: Hit::None,
             stats: Stats::default(),
+            volume: None,
+            volume_hover: 0.0,
             cpu: 0.0,
             ram: 0.0,
             bat: 0.0,
@@ -535,6 +552,8 @@ impl Model {
         let menu = if self.hover == Hit::Menu { 1.0 } else { 0.0 };
         let stats = if self.hover == Hit::Stats { 1.0 } else { 0.0 };
         busy |= approach(&mut self.menu_hover, menu, 14.0, dt);
+        let volume = if self.hover == Hit::Volume { 1.0 } else { 0.0 };
+        busy |= approach(&mut self.volume_hover, volume, 14.0, dt);
         busy |= approach(&mut self.stats_hover, stats, 14.0, dt);
 
         let battery = self.stats.battery.map_or(0.0, |b| f32::from(b.percent));
@@ -570,6 +589,9 @@ impl Model {
     pub fn hit_test(&self, layout: &Layout, x: f32, y: f32) -> Hit {
         if layout.menu.contains(x, y) {
             return Hit::Menu;
+        }
+        if layout.volume.contains(x, y) {
+            return Hit::Volume;
         }
         if layout.chips.iter().any(|(_, rect)| rect.contains(x, y)) {
             return Hit::Stats;

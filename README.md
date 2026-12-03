@@ -31,6 +31,10 @@ at once, LOGOUT / RESTART / SHUTDOWN turn magenta and ask "SURE?" - click again 
 (Esc or clicking elsewhere calls it off), right-click anywhere opens the small system menu (Task Manager, shells, Quit),
 left-click a CPU/RAM/battery chip opens Task Manager.
 
+**Volume:** the VOL chip shows the default output's volume. Scroll over it to change the volume, or click it
+for a flyout with a slider (click, drag, wheel or arrow keys), MUTE (or the M key) and a link to the Windows
+sound settings. Changes made elsewhere show on the chip within a second.
+
 **Pinned apps:** pin an app in the start menu (right-click a row or Ctrl+P) and it gets a button at the left of
 the bar. While the app is not running it is a small, dimmed icon button; click it to launch. When the app opens
 a window, the same button grows into that window's button (click to focus or minimise, middle-click to close),
@@ -74,6 +78,10 @@ src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an ed
 src/context_menu.rs     right-click menu popup: window, slide-in, input
 src/render_context.rs   the right-click menu's Neon scene
 src/context_math.rs     its items, layout, key selection and placement (pure, unit-tested)
+src/volume_flyout.rs    volume flyout: window, slider input
+src/render_volume.rs    the flyout's Neon scene and where its controls are
+src/volume_logic.rs     slider and wheel maths (pure, unit-tested)
+src/audio.rs            reads and sets the system volume (Core Audio)
 src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
 src/render_menu.rs      the popup's Neon scene
 src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
