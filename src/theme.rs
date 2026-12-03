@@ -75,5 +75,12 @@ pub const CONTEXT_PAD: f32 = 6.0;
 pub const CONTEXT_ROW: f32 = 32.0;
 pub const CONTEXT_SEPARATOR: f32 = 11.0;
 
+// Volume chip and flyout (96-DPI pixels).
+pub const VOLUME_WIDTH: f32 = 62.0;
+pub const FLYOUT_WIDTH: f32 = 280.0;
+pub const FLYOUT_PAD: f32 = 14.0;
+pub const VOLUME_HEIGHT: f32 = 116.0;
+pub const VOLUME_SEGMENTS: usize = 24;
+
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;

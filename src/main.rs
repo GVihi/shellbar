@@ -8,6 +8,7 @@
 mod anim;
 mod appbar;
 mod apps;
+mod audio;
 mod bar;
 mod context_math;
 mod context_menu;
@@ -25,12 +26,15 @@ mod power_logic;
 mod render;
 mod render_context;
 mod render_menu;
+mod render_volume;
 mod startmenu;
 mod stats;
 mod tasks;
 mod theme;
 mod usage;
 mod util;
+mod volume_flyout;
+mod volume_logic;
 mod winkey;
 mod winkey_logic;
 
