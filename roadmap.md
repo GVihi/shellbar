@@ -23,7 +23,13 @@ Apps send tray icons by finding the window class `Shell_TrayWnd`, and only one w
 
 ## 3. System widgets (before the tray)
 
-Volume, network and battery are mostly not tray icons. Volume comes from the Core Audio API, network from the network list and WLAN APIs, and we've already done battery. A themed flyout for each, with `ms-settings:` links as fallback, covers most of what people look at in the tray without touching `Shell_TrayWnd`.
+Volume, network and battery are mostly not tray icons, and neither are the calendar and notification list. A themed button and flyout for each, with `ms-settings:` links as fallback, covers most of what people look at in that corner of the taskbar without touching `Shell_TrayWnd`.
+
+- **Battery** (done): the BAT chip.
+- **Sound / volume:** a flyout with a volume slider and mute, from the Core Audio API. Link to `ms-settings:sound`.
+- **Network / internet:** connection status and Wi-Fi networks, from the network list and WLAN APIs. Link to `ms-settings:network`.
+- **Calendar:** clicking the clock opens a themed month view. Link to `ms-settings:dateandtime`.
+- **Notifications:** a flyout listing recent notifications. Link to `ms-settings:notifications`. Check feasibility first: reading other apps' notifications goes through `UserNotificationListener`, which needs the user's permission and a capability declared in an app manifest, so our unpackaged exe may need package identity. It also needs testing without Explorer.
 
 ## 4. Tray
 
