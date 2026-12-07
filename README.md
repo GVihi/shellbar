@@ -78,18 +78,40 @@ Panics and startup failures are written to `%TEMP%\shellbar.log`; release builds
 - Clock with weekday/date and a seconds line.
 - A neon strip on the desktop-facing edge that draws itself at startup and gets an occasional light sweep.
 
+## Workspace
+
+The repo is a Cargo workspace. Plain `cargo build` / `cargo run` at the root build and run the bar
+(`default-members`), and `target\release\shellbar.exe` is where it always was. The other crates:
+
+| What | How |
+|---|---|
+| Run the file manager (debug) | `scripts\run-files.ps1` or `cargo run -p filemanager` |
+| Build everything | `cargo build --workspace` |
+| Lint / test everything | `cargo clippy --workspace --all-targets` / `cargo test --workspace` |
+
+`neon-ui` holds what both apps share (palette, animation, the Direct2D canvas), so a restyle
+happens in one place. Sizes and scenes stay in each app.
+
 ## Layout
 
 ```
-Cargo.toml              windows crate + Win32 feature flags, release profile
+Cargo.toml              workspace: members, shared windows dependency, release profile
 .cargo/config.toml      static CRT (no VC++ redistributable needed)
+crates/neon-ui/         the shared Neon look (a library used by the bar and the file manager)
+  src/palette.rs        colours and colour helpers
+  src/gfx.rs            Direct2D / DirectWrite / WIC plumbing and drawing helpers (Canvas)
+  src/anim.rs           springs and easing
+  src/geom.rs, util.rs  Rect, DPI scaling, per-app file logger
+crates/filemanager/     the file manager (work in progress: a themed, frameless window)
+  src/window.rs         window, title bar hit-testing, hover animation
+  src/chrome_logic.rs   button layout and hit-test maths (pure, unit-tested)
+  src/render.rs         the Neon scene;  src/theme.rs: its sizes
+crates/shellbar/        the bar. Paths below are relative to it:
 src/main.rs             entry point, DPI awareness, --edge argument
 src/bar.rs              window class, message loop, timers, input, frame loop
 src/model.rs            WHAT the bar is: slots (stable order), hover/focus, stats, animation state, layout
 src/render.rs           HOW it looks: the Neon scene (reads the model, draws through the canvas)
-src/theme.rs            colours and sizes - edit this to restyle
-src/gfx.rs              Direct2D / DirectWrite / WIC plumbing and drawing helpers (Canvas)
-src/anim.rs             springs and easing
+src/theme.rs            the bar's sizes; the colours come from neon-ui's palette (re-exported here)
 src/stats.rs            CPU / RAM / battery sampling
 src/appbar.rs           SHAppBarMessage wrapper: reserve a screen strip on an edge
 src/context_menu.rs     right-click menu popup: window, slide-in, input
@@ -119,13 +141,13 @@ src/pins.rs             the pinned apps for the bar: reloads when the file chang
 src/pin_match.rs        which window belongs to which pin (AppUserModelID or exe path; pure, unit-tested)
 src/menu_list.rs        which rows to show: sections or ranked results; keyboard selection
 src/winkey_logic.rs     what counts as a lone Windows-key press (pure, unit-tested)
+src/util.rs             log() writing to %TEMP%\shellbar.log (the rest is in neon-ui)
 src/winkey.rs           the low-level keyboard hook; a lone Win press opens the start menu
 src/power_logic.rs      the power actions and their click-again-to-confirm rule (pure, unit-tested)
 src/power.rs            runs them: LockWorkStation, SetSuspendState, shutdown.exe
 src/apps.rs             app list from shell:AppsFolder (classic + Store apps) and launching them; `--list-apps` prints it
 src/tasks.rs            which windows get a button (+ titles and icons)
-src/geom.rs, util.rs    Rect, DPI scaling, file logger
-scripts/                build / run / stop / install-shell / restore-shell
+scripts/                build / run / stop / install-shell / restore-shell / run-files
 .vscode/                rust-analyzer, tasks, debug configs
 ```
 

@@ -14,6 +14,16 @@
             "preLaunchTask": "build (stopping old instance)"
         },
         {
+            "name": "Debug filemanager",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/debug/filemanager.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "cargo build (filemanager)"
+        },
+        {
             "name": "Debug shellbar (bottom edge)",
             "type": "cppvsdbg",
             "request": "launch",
