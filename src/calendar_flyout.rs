@@ -249,6 +249,11 @@ fn current_hwnd() -> Option<HWND> {
     (raw != 0).then_some(HWND(raw as *mut std::ffi::c_void))
 }
 
+/// Is the flyout on screen (including while it slides away)?
+pub fn is_open() -> bool {
+    current_hwnd().is_some()
+}
+
 /// Today's date from the system clock.
 fn today() -> Date {
     let now = unsafe { GetLocalTime() };

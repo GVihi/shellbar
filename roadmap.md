@@ -16,7 +16,7 @@ Apps send tray icons by finding the window class `Shell_TrayWnd`, and only one w
 
 ## 2. Small wins before the tray
 
-- **Thumbnails on hover:** `DwmRegisterThumbnail` is documented and would look great in this theme.
+- **Thumbnails on hover** (done): a themed card with a live `DwmRegisterThumbnail` picture and the window title.
 - **Minimise animation:** windows can animate toward their button if we answer the `HSHELL_GETMINRECT` shell-hook message.
 - **Pinned apps** (done): buttons that launch an app and turn into its window button.
 - **Multi-monitor:** one bar per monitor.

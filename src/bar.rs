@@ -55,6 +55,8 @@ use crate::startmenu;
 use crate::stats::Sampler;
 use crate::tasks;
 use crate::theme;
+use crate::thumbnail::{self, Target};
+use crate::thumbnail_logic::{self, HoverAction};
 use crate::util::{log, scale};
 use crate::volume_flyout;
 use crate::volume_logic;
@@ -68,7 +70,16 @@ const TICK_TIMER: usize = 1;
 const FRAME_TIMER: usize = 2;
 const REFRESH_TIMER: usize = 3;
 const WARM_TIMER: usize = 4;
+/// One-shot timers for the window hover card (see `on_hover_changed`).
+const HOVER_TIMER: usize = 5;
+const HIDE_TIMER: usize = 6;
 const FRAME_MS: u32 = 16;
+
+/// How long the pointer rests on a window button before its hover card appears, and how long the
+/// card lingers after the pointer left the buttons (so crossing the gap between two buttons does
+/// not make it flicker away).
+const HOVER_DELAY_MS: u32 = 450;
+const HIDE_DELAY_MS: u32 = 220;
 
 // Codes the shell hook sends in WPARAM (the "high bit" variants are the "rude"/flash ones).
 const HSHELL_WINDOWACTIVATED: u32 = 4;
@@ -326,6 +337,14 @@ unsafe extern "system" fn wnd_proc(
                     pins::enable();
                     refresh(hwnd);
                 }
+                HOVER_TIMER => {
+                    let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+                    show_thumbnail(hwnd);
+                }
+                HIDE_TIMER => {
+                    let _ = KillTimer(Some(hwnd), HIDE_TIMER);
+                    thumbnail::hide();
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -339,6 +358,8 @@ unsafe extern "system" fn wnd_proc(
                 state.tracking_mouse = false;
                 state.model.hover = Hit::None;
             });
+            // The pointer left the bar: no waiting, the hover card goes too.
+            cancel_thumbnail(hwnd);
             request_frame(hwnd);
             LRESULT(0)
         }
@@ -357,6 +378,7 @@ unsafe extern "system" fn wnd_proc(
                 winkey::MASK => winkey::inject_mask(),
                 winkey::OPEN => {
                     if let Some(edge) = with_state(|state| state.edge) {
+                        cancel_thumbnail(hwnd);
                         context_menu::close();
                         volume_flyout::close();
                         network_flyout::close();
@@ -404,6 +426,9 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TICK_TIMER);
             let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+            let _ = KillTimer(Some(hwnd), HIDE_TIMER);
+            thumbnail::destroy();
             context_menu::destroy();
             volume_flyout::destroy();
             network_flyout::destroy();
@@ -584,15 +609,18 @@ fn mouse_position(lparam: LPARAM) -> (f32, f32) {
 
 unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
     let (x, y) = mouse_position(lparam);
-    let (changed, start_tracking) = with_state(|state| {
+    let (changed, start_tracking, over_window) = with_state(|state| {
         let hit = state.model.hit_test(&state.layout(), x, y);
         let changed = state.model.hover != hit;
         state.model.hover = hit;
         let start_tracking = !state.tracking_mouse;
         state.tracking_mouse = true;
-        (changed, start_tracking)
+        // A launcher for an app that is not running has no window to preview.
+        let over_window = matches!(hit, Hit::Slot(id)
+            if state.model.slots.iter().any(|slot| slot.id == id && slot.alive && slot.has_window()));
+        (changed, start_tracking, over_window)
     })
-    .unwrap_or((false, false));
+    .unwrap_or((false, false, false));
 
     // Ask Windows to send WM_MOUSELEAVE when the pointer leaves, so hover effects can fade out.
     if start_tracking {
@@ -605,8 +633,79 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
         let _ = TrackMouseEvent(&mut track);
     }
     if changed {
+        on_hover_changed(hwnd, over_window);
         request_frame(hwnd);
     }
+}
+
+/// The pointer moved onto another button (or off the buttons): decide what the window hover card
+/// does. It appears after a short rest on a window button, follows the pointer from button to
+/// button at once while it is up, and goes away shortly after the pointer leaves the buttons.
+unsafe fn on_hover_changed(hwnd: HWND, over_window: bool) {
+    match thumbnail_logic::hover_action(over_window, thumbnail::is_open()) {
+        HoverAction::ArmShow => {
+            let _ = KillTimer(Some(hwnd), HIDE_TIMER);
+            // Setting a timer that already exists restarts it.
+            SetTimer(Some(hwnd), HOVER_TIMER, HOVER_DELAY_MS, None);
+        }
+        HoverAction::ShowNow => {
+            let _ = KillTimer(Some(hwnd), HIDE_TIMER);
+            let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+            show_thumbnail(hwnd);
+        }
+        HoverAction::ArmHide => {
+            let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+            SetTimer(Some(hwnd), HIDE_TIMER, HIDE_DELAY_MS, None);
+        }
+        HoverAction::CancelShow => {
+            let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+        }
+    }
+}
+
+/// Show the hover card for the button under the pointer, if it still shows a window and no other
+/// popup is open (the card would land on top of it).
+unsafe fn show_thumbnail(hwnd: HWND) {
+    if startmenu::is_open()
+        || context_menu::is_open()
+        || volume_flyout::is_open()
+        || network_flyout::is_open()
+        || calendar_flyout::is_open()
+    {
+        return;
+    }
+    // Copy what the card needs out of the state: opening it is Win32 work.
+    let Some(Some((edge, target))) = with_state(|state| {
+        let Hit::Slot(id) = state.model.hover else {
+            return None;
+        };
+        let layout = state.layout();
+        let slot = state
+            .model
+            .slots
+            .iter()
+            .find(|slot| slot.id == id && slot.alive && slot.has_window())?;
+        let rect = state.model.slot_rect(slot, &layout);
+        Some((
+            state.edge,
+            Target {
+                hwnd: slot.hwnd,
+                title: slot.title.clone(),
+                left: rect.l,
+                right: rect.r,
+            },
+        ))
+    }) else {
+        return;
+    };
+    thumbnail::show(hwnd, edge, &target);
+}
+
+/// Drop the pending hover card timers and fade the card out.
+unsafe fn cancel_thumbnail(hwnd: HWND) {
+    let _ = KillTimer(Some(hwnd), HOVER_TIMER);
+    let _ = KillTimer(Some(hwnd), HIDE_TIMER);
+    thumbnail::hide();
 }
 
 /// Left click: menu button toggles the start menu, a task button focuses (or minimises) that window,
@@ -619,6 +718,9 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     else {
         return;
     };
+
+    // Any click ends a hover: the button is about to do something.
+    cancel_thumbnail(hwnd);
 
     // The bar never takes focus, so the start menu can't notice clicks on it by itself: any click
     // here dismisses it, except a left click on the menu button, which toggles it. The right-click

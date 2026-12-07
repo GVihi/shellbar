@@ -463,6 +463,11 @@ fn current_hwnd() -> Option<HWND> {
     (raw != 0).then(|| HWND(raw as *mut std::ffi::c_void))
 }
 
+/// Is the popup on screen (including while it slides away)?
+pub fn is_open() -> bool {
+    current_hwnd().is_some()
+}
+
 fn request_frame_for_current() {
     if let Some(hwnd) = current_hwnd() {
         unsafe { request_frame(hwnd) };

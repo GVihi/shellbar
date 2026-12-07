@@ -45,6 +45,13 @@ the mouse wheel and Left / Right (or PageUp / PageDown) step months, Up / Down s
 Home, or T) jumps back to the current month, and clicking a grey day of a neighbouring month moves there.
 DATE & TIME opens the Windows date and time settings. Esc or clicking away closes it.
 
+**Window previews:** rest the pointer on a window button for a moment and a card with the window's title and
+a live picture of it appears beside the bar. While it is up it follows the pointer from button to button at once,
+and it goes away shortly after the pointer leaves the buttons, on any click, or when the pointer leaves the bar.
+It never takes the mouse or the focus (clicks fall through it). A minimised window has nothing to show, so its box
+says MINIMISED; a window DWM won't share (an elevated one, while the bar is not elevated) says NO PREVIEW. No card
+appears while the start menu, the right-click menu or a flyout is open.
+
 **Pinned apps:** pin an app in the start menu (right-click a row or Ctrl+P) and it gets a button at the left of
 the bar. While the app is not running it is a small, dimmed icon button; click it to launch. When the app opens
 a window, the same button grows into that window's button (click to focus or minimise, middle-click to close),
@@ -99,6 +106,9 @@ src/audio.rs            reads and sets the system volume (Core Audio)
 src/calendar_flyout.rs  calendar flyout: window, month changes, input
 src/render_calendar.rs  the flyout's Neon scene and where its controls are
 src/calendar_logic.rs   month grid, weekdays, month stepping, click-to-cell (pure, unit-tested)
+src/thumbnail.rs        window hover card: window, DWM live picture (DwmRegisterThumbnail), fade and slide
+src/render_thumbnail.rs the card's Neon scene (the picture itself is drawn by DWM over its box)
+src/thumbnail_logic.rs  hover delays, card size and placement, slide (pure, unit-tested)
 src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
 src/render_menu.rs      the popup's Neon scene
 src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)
@@ -160,7 +170,7 @@ Don't do this until the bar is solid. **Take a VM checkpoint first.**
 
 ## Suggested next steps
 
-1. Tooltips / hover cards with the full window title, per-window CPU, and media/volume info
+1. More on the hover card: per-window CPU, and media/volume info
 2. System tray (the hard part: host a `Shell_TrayWnd` window so `Shell_NotifyIcon` reaches you)
 3. Multi-monitor bars
 4. Transparency / acrylic backdrop via `DwmSetWindowAttribute`

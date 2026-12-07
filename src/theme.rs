@@ -91,5 +91,20 @@ pub const NETWORK_ROW: f32 = 30.0;
 /// Rows visible at once; more scroll.
 pub const NETWORK_ROWS: usize = 6;
 
+// Window hover card (the live thumbnail that appears over a task button).
+pub const THUMB_PAD: f32 = 10.0;
+pub const THUMB_TITLE_H: f32 = 22.0;
+/// The largest picture; a window is fitted inside it and never enlarged.
+pub const THUMB_MAX_W: f32 = 240.0;
+pub const THUMB_MAX_H: f32 = 150.0;
+/// The card is never narrower than this inside its padding, so a title has room.
+pub const THUMB_MIN_INNER_W: f32 = 150.0;
+/// The picture box when there is no live picture (a minimised window, or none available).
+pub const THUMB_EMPTY_W: f32 = 200.0;
+pub const THUMB_EMPTY_H: f32 = 112.0;
+/// Space between the bar and the card, and how far the card slides while it fades in.
+pub const THUMB_GAP: f32 = 6.0;
+pub const THUMB_SLIDE: f32 = 10.0;
+
 /// Number of segments in the CPU/RAM/battery gauges.
 pub const SEGMENT_COUNT: usize = 14;
