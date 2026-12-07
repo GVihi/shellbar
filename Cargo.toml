@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/neon-ui", "crates/shellbar"]
+members = ["crates/neon-ui", "crates/shellbar", "crates/filemanager"]
 # Plain `cargo build` / `cargo run` at the repo root keep targeting the bar.
 default-members = ["crates/shellbar"]
 
