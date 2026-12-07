@@ -1,0 +1,22 @@
+[package]
+name = "neon-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Shared Neon look for the ShellBar apps: palette, animation, Direct2D drawing canvas"
+
+# Only what the drawing code needs; each app adds its own Win32 features on top.
+[dependencies.windows]
+workspace = true
+features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_UI_WindowsAndMessaging",
+]

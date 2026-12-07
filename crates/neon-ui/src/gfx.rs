@@ -29,7 +29,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 use crate::geom::Rect;
-use crate::theme;
+use crate::palette;
 
 /// Every text style the bar uses. Rebuilt when the DPI changes.
 pub struct Fonts {
@@ -214,23 +214,23 @@ impl Gfx {
         let rt = self.d2d.CreateHwndRenderTarget(&props, &hwnd_props)?;
         rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-        let brush = rt.CreateSolidColorBrush(&theme::CYAN, None)?;
+        let brush = rt.CreateSolidColorBrush(&palette::CYAN, None)?;
         let edge = gradient(
             &rt,
             &[
-                stop(0.0, theme::MAGENTA),
-                stop(0.4, theme::CYAN),
-                stop(0.75, theme::CYAN),
-                stop(1.0, theme::MAGENTA),
+                stop(0.0, palette::MAGENTA),
+                stop(0.4, palette::CYAN),
+                stop(0.75, palette::CYAN),
+                stop(1.0, palette::MAGENTA),
             ],
         )?;
-        let flare = theme::mix(theme::CYAN, theme::TEXT, 0.7);
+        let flare = palette::mix(palette::CYAN, palette::TEXT, 0.7);
         let scan = gradient(
             &rt,
             &[
-                stop(0.0, theme::with_alpha(theme::CYAN, 0.0)),
+                stop(0.0, palette::with_alpha(palette::CYAN, 0.0)),
                 stop(0.5, flare),
-                stop(1.0, theme::with_alpha(theme::CYAN, 0.0)),
+                stop(1.0, palette::with_alpha(palette::CYAN, 0.0)),
             ],
         )?;
 

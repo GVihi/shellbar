@@ -29,7 +29,7 @@
             "label": "cargo clippy",
             "type": "shell",
             "command": "cargo",
-            "args": ["clippy", "--all-targets"],
+            "args": ["clippy", "--workspace", "--all-targets"],
             "problemMatcher": "$rustc",
             "group": "build"
         },
@@ -39,6 +39,22 @@
             "dependsOrder": "sequence",
             "dependsOn": ["stop shellbar", "cargo build"],
             "problemMatcher": []
+        },
+        {
+            "label": "cargo build (filemanager)",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["build", "-p", "filemanager"],
+            "problemMatcher": "$rustc",
+            "group": "build"
+        },
+        {
+            "label": "run file manager",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/run-files.ps1"],
+            "problemMatcher": "$rustc",
+            "group": "test"
         },
         {
             "label": "run (top bar, alongside Explorer)",
