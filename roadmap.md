@@ -28,7 +28,7 @@ Volume, network and battery are mostly not tray icons, and neither are the calen
 - **Battery** (done): the BAT chip.
 - **Sound / volume** (done): a flyout with a volume slider and mute, from the Core Audio API. Link to `ms-settings:sound`.
 - **Network / internet** (done): connection status and Wi-Fi networks, from the network list and WLAN APIs. Link to `ms-settings:network`.
-- **Calendar:** clicking the clock opens a themed month view. Link to `ms-settings:dateandtime`.
+- **Calendar** (done): clicking the clock opens a themed month view. Link to `ms-settings:dateandtime`.
 - **Notifications:** a flyout listing recent notifications. Link to `ms-settings:notifications`. Check feasibility first: reading other apps' notifications goes through `UserNotificationListener`, which needs the user's permission and a capability declared in an app manifest, so our unpackaged exe may need package identity. It also needs testing without Explorer.
 
 ## 4. Tray

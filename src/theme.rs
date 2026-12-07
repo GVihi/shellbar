@@ -81,6 +81,9 @@ pub const FLYOUT_WIDTH: f32 = 280.0;
 pub const FLYOUT_PAD: f32 = 14.0;
 pub const VOLUME_HEIGHT: f32 = 116.0;
 pub const VOLUME_SEGMENTS: usize = 24;
+// Calendar flyout (it uses FLYOUT_WIDTH and FLYOUT_PAD too): seven 36 px columns.
+pub const CALENDAR_HEIGHT: f32 = 282.0;
+pub const CALENDAR_CELL_H: f32 = 30.0;
 // Network chip and flyout.
 pub const NETWORK_WIDTH: f32 = 62.0;
 pub const NETWORK_HEADER: f32 = 50.0;

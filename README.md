@@ -40,6 +40,11 @@ location access turned on; the flyout says so and links to that setting.
 for a flyout with a slider (click, drag, wheel or arrow keys), MUTE (or the M key) and a link to the Windows
 sound settings. Changes made elsewhere show on the chip within a second.
 
+**Calendar:** click the clock for a month view (weeks start on Monday, today is lit). The arrow buttons,
+the mouse wheel and Left / Right (or PageUp / PageDown) step months, Up / Down step years, TODAY (or
+Home, or T) jumps back to the current month, and clicking a grey day of a neighbouring month moves there.
+DATE & TIME opens the Windows date and time settings. Esc or clicking away closes it.
+
 **Pinned apps:** pin an app in the start menu (right-click a row or Ctrl+P) and it gets a button at the left of
 the bar. While the app is not running it is a small, dimmed icon button; click it to launch. When the app opens
 a window, the same button grows into that window's button (click to focus or minimise, middle-click to close),
@@ -91,6 +96,9 @@ src/volume_flyout.rs    volume flyout: window, slider input
 src/render_volume.rs    the flyout's Neon scene and where its controls are
 src/volume_logic.rs     slider and wheel maths (pure, unit-tested)
 src/audio.rs            reads and sets the system volume (Core Audio)
+src/calendar_flyout.rs  calendar flyout: window, month changes, input
+src/render_calendar.rs  the flyout's Neon scene and where its controls are
+src/calendar_logic.rs   month grid, weekdays, month stepping, click-to-cell (pure, unit-tested)
 src/startmenu.rs        start menu popup: window, slide-in spring, scrolling, input
 src/render_menu.rs      the popup's Neon scene
 src/menu_math.rs        popup sizing / scroll maths (pure, unit-tested)

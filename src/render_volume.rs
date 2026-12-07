@@ -94,7 +94,7 @@ pub unsafe fn draw(cv: &Canvas<'_>, sc: &Scene) {
     );
 }
 
-unsafe fn button(
+pub unsafe fn button(
     cv: &Canvas<'_>,
     rect: Rect,
     label: &str,

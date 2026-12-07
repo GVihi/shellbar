@@ -33,7 +33,7 @@ pub unsafe fn draw(
     }
     draw_network(cv, model, lay.network);
     draw_volume(cv, model, lay.volume);
-    draw_clock(cv, lay.clock);
+    draw_clock(cv, lay.clock, model.clock_hover);
 }
 
 /// The network chip: how we are connected. Magenta without internet.
@@ -328,12 +328,12 @@ unsafe fn draw_stat(cv: &Canvas<'_>, model: &Model, chip: Chip, r: Rect) {
     }
 }
 
-unsafe fn draw_clock(cv: &Canvas<'_>, r: Rect) {
+unsafe fn draw_clock(cv: &Canvas<'_>, r: Rect, hover: f32) {
     const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
     let s = cv.scale;
     let now = GetLocalTime();
 
-    chip_frame(cv, r, 0.0, theme::CYAN);
+    chip_frame(cv, r, hover, theme::CYAN);
 
     let time = format!("{:02}:{:02}", now.wHour, now.wMinute);
     let date = format!(

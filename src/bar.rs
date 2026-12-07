@@ -42,6 +42,7 @@ use crate::anim::ease_out_cubic;
 use crate::appbar::{self, Edge};
 use crate::apps::{self, App};
 use crate::audio;
+use crate::calendar_flyout;
 use crate::context_math::MenuCommand;
 use crate::context_menu;
 use crate::gfx::Gfx;
@@ -359,6 +360,7 @@ unsafe extern "system" fn wnd_proc(
                         context_menu::close();
                         volume_flyout::close();
                         network_flyout::close();
+                        calendar_flyout::close();
                         startmenu::toggle(hwnd, edge);
                     }
                 }
@@ -405,6 +407,7 @@ unsafe extern "system" fn wnd_proc(
             context_menu::destroy();
             volume_flyout::destroy();
             network_flyout::destroy();
+            calendar_flyout::destroy();
             winkey::uninstall();
             let _ = DeregisterShellHookWindow(hwnd);
             appbar::unregister(hwnd);
@@ -628,6 +631,9 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
     if !matches!((message, hit), (WM_LBUTTONUP, Hit::Volume)) {
         volume_flyout::close();
     }
+    if !matches!((message, hit), (WM_LBUTTONUP, Hit::Clock)) {
+        calendar_flyout::close();
+    }
     if !matches!((message, hit), (WM_LBUTTONUP, Hit::Menu)) {
         startmenu::close();
     }
@@ -643,6 +649,11 @@ unsafe fn on_mouse_up(hwnd: HWND, message: u32, lparam: LPARAM) {
         (WM_LBUTTONUP, Hit::Volume) => {
             if let Some(right) = with_state(|state| state.layout().volume.r) {
                 volume_flyout::toggle(hwnd, edge, right);
+            }
+        }
+        (WM_LBUTTONUP, Hit::Clock) => {
+            if let Some(right) = with_state(|state| state.layout().clock.r) {
+                calendar_flyout::toggle(hwnd, edge, right);
             }
         }
         (WM_LBUTTONUP, Hit::Slot(id)) => {
