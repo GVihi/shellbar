@@ -37,6 +37,7 @@ pub enum Hit {
     Stats,
     Volume,
     Network,
+    Clock,
     /// A task button, by `Slot::id`. (Not by window: a pinned button has no window while its app
     /// is not running.)
     Slot(u64),
@@ -236,6 +237,7 @@ pub struct Model {
     pub volume_hover: f32,
     pub network: Status,
     pub network_hover: f32,
+    pub clock_hover: f32,
     /// Smoothed copies of the stats, so numbers and gauges glide instead of jumping.
     pub cpu: f32,
     pub ram: f32,
@@ -267,6 +269,7 @@ impl Model {
             volume_hover: 0.0,
             network: Status::default(),
             network_hover: 0.0,
+            clock_hover: 0.0,
             cpu: 0.0,
             ram: 0.0,
             bat: 0.0,
@@ -572,6 +575,8 @@ impl Model {
         busy |= approach(&mut self.volume_hover, volume, 14.0, dt);
         let network = if self.hover == Hit::Network { 1.0 } else { 0.0 };
         busy |= approach(&mut self.network_hover, network, 14.0, dt);
+        let clock = if self.hover == Hit::Clock { 1.0 } else { 0.0 };
+        busy |= approach(&mut self.clock_hover, clock, 14.0, dt);
         busy |= approach(&mut self.stats_hover, stats, 14.0, dt);
 
         let battery = self.stats.battery.map_or(0.0, |b| f32::from(b.percent));
@@ -607,6 +612,9 @@ impl Model {
     pub fn hit_test(&self, layout: &Layout, x: f32, y: f32) -> Hit {
         if layout.menu.contains(x, y) {
             return Hit::Menu;
+        }
+        if layout.clock.contains(x, y) {
+            return Hit::Clock;
         }
         if layout.volume.contains(x, y) {
             return Hit::Volume;
