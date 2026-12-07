@@ -5,7 +5,6 @@
 // would be noise for a binary crate.
 #![allow(clippy::missing_safety_doc)]
 
-mod anim;
 mod appbar;
 mod apps;
 mod audio;
@@ -16,8 +15,6 @@ mod context_math;
 mod context_menu;
 mod entry;
 mod fuzzy;
-mod geom;
-mod gfx;
 mod menu_list;
 mod menu_math;
 mod model;
@@ -49,6 +46,9 @@ mod winkey;
 mod winkey_logic;
 
 use appbar::Edge;
+// The shared look lives in neon-ui. Importing these here keeps every existing `crate::anim`,
+// `crate::geom` and `crate::gfx` path in the bar working unchanged.
+use neon_ui::{anim, geom, gfx};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,

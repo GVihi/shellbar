@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 description = "A custom Windows taskbar (appbar) written in Rust - first step towards a replacement desktop shell"
 
+[dependencies]
+neon-ui = { path = "../neon-ui" }
+
 [dependencies.windows]
 workspace = true
 features = [
