@@ -89,6 +89,8 @@ The repo is a Cargo workspace. Plain `cargo build` / `cargo run` at the root bui
 | Build everything | `cargo build --workspace` |
 | Lint / test everything | `cargo clippy --workspace --all-targets` / `cargo test --workspace` |
 
+The file manager's plan is in [`crates/filemanager/roadmap.md`](crates/filemanager/roadmap.md).
+
 `neon-ui` holds what both apps share (palette, animation, the Direct2D canvas), so a restyle
 happens in one place. Sizes and scenes stay in each app.
 
