@@ -68,6 +68,23 @@ pub fn button_at(x: f32, y: f32, width: f32, scale: f32) -> Option<Button> {
         .find(|button| button_rect(*button, width, scale).contains(x, y))
 }
 
+/// The strip under the title bar that shows the folder's path.
+pub fn path_rect(width: f32, scale: f32) -> Rect {
+    let top = theme::TITLE_H * scale;
+    Rect::new(0.0, top, width, top + theme::PATH_H * scale)
+}
+
+/// The area the file list scrolls in: everything under the path strip.
+pub fn list_rect(width: f32, height: f32, scale: f32) -> Rect {
+    let top = (theme::TITLE_H + theme::PATH_H) * scale;
+    Rect::new(0.0, top, width, height.max(top))
+}
+
+/// Height of one list row in whole pixels, so rows never blur across pixel boundaries.
+pub fn row_height(scale: f32) -> f32 {
+    (theme::ROW_H * scale).round().max(1.0)
+}
+
 /// Classify a point given in client pixels. A maximised window has no resize edges.
 pub fn hit_test(x: f32, y: f32, width: f32, height: f32, scale: f32, maximized: bool) -> Hit {
     if !maximized {
@@ -174,5 +191,32 @@ mod tests {
         assert_eq!(hit(3.0, 300.0), Hit::Client);
         assert_eq!(hit(500.0, 3.0), Hit::Caption);
         assert_eq!(hit(997.0, 3.0), Hit::Button(Button::Close));
+    }
+
+    #[test]
+    fn path_strip_and_list_stack_under_the_title_bar() {
+        assert_eq!(path_rect(1000.0, 1.0), Rect::new(0.0, 40.0, 1000.0, 74.0));
+        assert_eq!(
+            list_rect(1000.0, 700.0, 1.0),
+            Rect::new(0.0, 74.0, 1000.0, 700.0)
+        );
+        assert_eq!(
+            list_rect(2000.0, 1400.0, 2.0),
+            Rect::new(0.0, 148.0, 2000.0, 1400.0)
+        );
+    }
+
+    #[test]
+    fn the_list_never_has_negative_height() {
+        let r = list_rect(500.0, 30.0, 1.0);
+        assert_eq!(r.h(), 0.0);
+    }
+
+    #[test]
+    fn rows_are_whole_pixels_at_any_dpi() {
+        assert_eq!(row_height(1.0), 28.0);
+        assert_eq!(row_height(1.25), 35.0);
+        assert_eq!(row_height(1.5), 42.0);
+        assert_eq!(row_height(1.1), 31.0);
     }
 }

@@ -90,6 +90,8 @@ The repo is a Cargo workspace. Plain `cargo build` / `cargo run` at the root bui
 | Lint / test everything | `cargo clippy --workspace --all-targets` / `cargo test --workspace` |
 
 The file manager's plan is in [`crates/filemanager/roadmap.md`](crates/filemanager/roadmap.md).
+`filemanager.exe C:\some\folder` opens that folder (no argument: your profile folder); the wheel, Up / Down,
+PageUp / PageDown and Home / End scroll the list.
 
 `neon-ui` holds what both apps share (palette, animation, the Direct2D canvas), so a restyle
 happens in one place. Sizes and scenes stay in each app.
@@ -104,9 +106,11 @@ crates/neon-ui/         the shared Neon look (a library used by the bar and the 
   src/gfx.rs            Direct2D / DirectWrite / WIC plumbing and drawing helpers (Canvas)
   src/anim.rs           springs and easing
   src/geom.rs, util.rs  Rect, DPI scaling, per-app file logger
-crates/filemanager/     the file manager (work in progress: a themed, frameless window)
-  src/window.rs         window, title bar hit-testing, hover animation
-  src/chrome_logic.rs   button layout and hit-test maths (pure, unit-tested)
+crates/filemanager/     the file manager (work in progress: a themed window listing one folder)
+  src/window.rs         window, title bar hit-testing, hover and scroll animation, wheel and keys
+  src/model.rs          WHAT is shown: the folder and its sorted entries (std::fs, unit-tested)
+  src/list_logic.rs     list scroll / visible-range / scroll bar maths (pure, unit-tested)
+  src/chrome_logic.rs   window and list layout and hit-test maths (pure, unit-tested)
   src/render.rs         the Neon scene;  src/theme.rs: its sizes
 crates/shellbar/        the bar. Paths below are relative to it:
 src/main.rs             entry point, DPI awareness, --edge argument

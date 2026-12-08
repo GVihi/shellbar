@@ -27,7 +27,7 @@ These shape everything after them, so try each on a throwaway branch first.
 
 Built as thin vertical slices: each one is usable on its own.
 
-1. **One folder, plain list.** Open a path from the command line (`filemanager.exe C:\path`), list names with `std::fs`, scroll with the wheel and keyboard. No icons yet.
+1. **One folder, plain list** (done): open a path from the command line (`filemanager.exe C:\path`), list names with `std::fs`, scroll with the wheel and keyboard. No icons yet.
 2. **Details columns.** Name, Date modified, Type, Size. Click a header to sort (folders first); drag column edges to resize.
 3. **Selection.** Click, Ctrl+click, Shift+click, arrow keys, type-to-find, Ctrl+A, and a rubber-band rectangle. Selection and focus are springs-animated highlights, like the bar's buttons.
 4. **Navigation.** Back / forward / up with history, a breadcrumb address bar (click a segment, or click empty space to type a path), `Alt+Left/Right/Up`, `Backspace`.

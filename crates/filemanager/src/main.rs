@@ -6,6 +6,8 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod chrome_logic;
+mod list_logic;
+mod model;
 mod render;
 mod theme;
 mod window;
@@ -27,7 +29,14 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    if let Err(error) = unsafe { window::run() } {
+    // `filemanager.exe C:\some\folder` opens that folder; with no argument it opens the profile folder.
+    let path = model::start_path(std::env::args_os().nth(1), std::env::var_os("USERPROFILE"));
+    let folder = model::Folder::open(path);
+    if let Some(error) = &folder.error {
+        log(&format!("cannot list {}: {error}", folder.path.display()));
+    }
+
+    if let Err(error) = unsafe { window::run(folder) } {
         log(&format!("filemanager failed: {error}"));
         eprintln!("filemanager failed: {error}");
         std::process::exit(1);

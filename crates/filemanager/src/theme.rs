@@ -17,3 +17,17 @@ pub const GLYPH: f32 = 5.0;
 
 /// How close to the window edge the pointer must be to resize it.
 pub const RESIZE_BORDER: f32 = 6.0;
+
+/// The strip under the title bar that shows the folder's path.
+pub const PATH_H: f32 = 34.0;
+/// Left and right padding inside the path strip and the list rows.
+pub const PAD_X: f32 = 16.0;
+
+/// One row of the file list.
+pub const ROW_H: f32 = 28.0;
+/// The scroll bar on the list's right edge.
+pub const SCROLLBAR_W: f32 = 6.0;
+pub const SCROLLBAR_MARGIN: f32 = 3.0;
+pub const SCROLLBAR_MIN_THUMB: f32 = 32.0;
+/// How fast the list eases to its scroll target (see `neon_ui::anim::approach`).
+pub const SCROLL_RATE: f32 = 22.0;

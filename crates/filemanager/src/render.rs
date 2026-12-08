@@ -7,19 +7,24 @@ use neon_ui::palette;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::chrome_logic::{self, Button};
+use crate::list_logic;
+use crate::model::Folder;
 use crate::theme;
 
 /// Everything the scene needs for one frame.
-pub struct Scene {
+pub struct Scene<'a> {
     pub width: f32,
     pub height: f32,
     pub scale: f32,
     pub maximized: bool,
     /// How lit each title bar button is, 0..1, indexed by `Button::index`.
     pub hover: [f32; 3],
+    /// The folder on show, and how far its list is scrolled (physical pixels, eased).
+    pub folder: &'a Folder,
+    pub scroll: f32,
 }
 
-pub unsafe fn draw(canvas: &Canvas<'_>, scene: &Scene) {
+pub unsafe fn draw(canvas: &Canvas<'_>, scene: &Scene<'_>) {
     let s = scene.scale;
     let (w, h) = (scene.width, scene.height);
     let title_h = theme::TITLE_H * s;
@@ -54,14 +59,8 @@ pub unsafe fn draw(canvas: &Canvas<'_>, scene: &Scene) {
         draw_button(canvas, scene, button);
     }
 
-    // Content area: nothing to show yet.
-    canvas.text(
-        "NEON FILES // UNDER CONSTRUCTION",
-        &canvas.fonts.tag_center,
-        Rect::new(0.0, title_h, w, h),
-        palette::TEXT_DIM,
-        1.0,
-    );
+    draw_path(canvas, scene);
+    draw_list(canvas, scene);
 
     // The neon strip along the top edge, and a hairline border on the other three sides.
     canvas.fill_edge(Rect::new(0.0, 0.0, w, 2.0 * s), 0.0, w, 1.0);
@@ -72,7 +71,126 @@ pub unsafe fn draw(canvas: &Canvas<'_>, scene: &Scene) {
     }
 }
 
-unsafe fn draw_button(canvas: &Canvas<'_>, scene: &Scene, button: Button) {
+/// The strip under the title bar: the folder's path, with a hairline below it.
+unsafe fn draw_path(canvas: &Canvas<'_>, scene: &Scene<'_>) {
+    let s = scene.scale;
+    let strip = chrome_logic::path_rect(scene.width, s);
+    let line = s.round().max(1.0);
+    canvas.fill_rect(
+        Rect::new(strip.l, strip.b - line, strip.r, strip.b),
+        palette::BORDER,
+        1.0,
+    );
+    let pad = theme::PAD_X * s;
+    canvas.text(
+        &scene.folder.path.display().to_string(),
+        &canvas.fonts.title,
+        Rect::new(pad, strip.t, strip.r - pad, strip.b - line),
+        palette::TEXT_MID,
+        1.0,
+    );
+}
+
+/// The folder's entries, one row each. Only the rows in view are drawn, so a folder with a
+/// hundred thousand files costs the same as one with fifty.
+unsafe fn draw_list(canvas: &Canvas<'_>, scene: &Scene<'_>) {
+    let s = scene.scale;
+    let area = chrome_logic::list_rect(scene.width, scene.height, s);
+    let folder = scene.folder;
+
+    if let Some(error) = &folder.error {
+        canvas.text(
+            &format!("CANNOT OPEN THIS FOLDER // {error}"),
+            &canvas.fonts.tag_center,
+            Rect::new(
+                area.l + theme::PAD_X * s,
+                area.t,
+                area.r - theme::PAD_X * s,
+                area.b,
+            ),
+            palette::MAGENTA,
+            1.0,
+        );
+        return;
+    }
+    if folder.entries.is_empty() {
+        canvas.text(
+            "EMPTY FOLDER",
+            &canvas.fonts.tag_center,
+            area,
+            palette::TEXT_DIM,
+            1.0,
+        );
+        return;
+    }
+
+    let row_h = chrome_logic::row_height(s);
+    let view_h = area.h();
+    let count = folder.entries.len();
+    let range = list_logic::visible_range(scene.scroll, count, row_h, view_h);
+
+    canvas.push_clip(area);
+    let text_l = (theme::PAD_X + 14.0) * s;
+    let text_r = area.r - (theme::SCROLLBAR_W + theme::SCROLLBAR_MARGIN * 2.0) * s;
+    for index in range {
+        let entry = &folder.entries[index];
+        let top = area.t + list_logic::row_top(index, scene.scroll, row_h);
+        let row = Rect::new(area.l, top, area.r, top + row_h);
+
+        // Every other row is a shade lighter, so the eye can follow a line across the window.
+        if index % 2 == 1 {
+            canvas.fill_rect(row, palette::PANEL, 0.55);
+        }
+        let color = if entry.is_dir {
+            // A folder's tick, and its name tinted towards cyan.
+            let tick = (2.0 * s).round().max(1.0);
+            let inset = (7.0 * s).round();
+            let tick_l = row.l + (theme::PAD_X * 0.5 * s).round();
+            canvas.fill_rect(
+                Rect::new(tick_l, row.t + inset, tick_l + tick, row.b - inset),
+                palette::CYAN,
+                1.0,
+            );
+            palette::mix(palette::TEXT, palette::CYAN, 0.45)
+        } else {
+            palette::TEXT
+        };
+        canvas.text(
+            &entry.name,
+            &canvas.fonts.title,
+            Rect::new(text_l, row.t, text_r, row.b),
+            color,
+            1.0,
+        );
+    }
+    canvas.pop_clip();
+
+    // The scroll bar: a faint track and a cyan thumb, only when there is something to scroll.
+    let margin = theme::SCROLLBAR_MARGIN * s;
+    let track = Rect::new(
+        area.r - margin - theme::SCROLLBAR_W * s,
+        area.t + margin,
+        area.r - margin,
+        area.b - margin,
+    );
+    if let Some((top, bottom)) = list_logic::thumb(
+        scene.scroll,
+        count,
+        row_h,
+        view_h,
+        track.h(),
+        theme::SCROLLBAR_MIN_THUMB * s,
+    ) {
+        canvas.fill_rect(track, palette::TRACK, 0.5);
+        canvas.fill_rect(
+            Rect::new(track.l, track.t + top, track.r, track.t + bottom),
+            palette::CYAN,
+            0.6,
+        );
+    }
+}
+
+unsafe fn draw_button(canvas: &Canvas<'_>, scene: &Scene<'_>, button: Button) {
     let s = scene.scale;
     let rect = chrome_logic::button_rect(button, scene.width, s);
     let lit = scene.hover[button.index()];

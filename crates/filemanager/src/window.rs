@@ -6,8 +6,9 @@
 //! so they get ordinary mouse messages and hover animation.
 //!
 //! Like the bar, drawing happens on `WM_PAINT` and from a ~60 fps timer that only runs while
-//! something animates. State lives in a thread-local `RefCell`, and its borrow is never held
-//! across a Win32 call that can dispatch messages (resizing, showing, destroying).
+//! something animates (button hovers, the list easing to its scroll target). State lives in a
+//! thread-local `RefCell`, and its borrow is never held across a Win32 call that can dispatch
+//! messages (resizing, showing, destroying).
 
 use std::cell::RefCell;
 use std::time::Instant;
@@ -22,7 +23,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IsIconic, IsZoomed, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
@@ -30,13 +33,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
     HTTOPRIGHT, IDC_ARROW, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SIZE,
+    WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::chrome_logic::{self, Button, Edge, Hit};
+use crate::list_logic::{self, ScrollKey};
 use crate::log;
+use crate::model::Folder;
 use crate::render::{self, Scene};
 use crate::theme;
 
@@ -57,6 +62,11 @@ struct App {
     pressed: Option<Button>,
     /// Eased hover amount of each title bar button (0..1).
     hover: [f32; 3],
+    /// The folder on show.
+    folder: Folder,
+    /// How far the list is scrolled (physical pixels), and where it is easing to.
+    scroll: f32,
+    scroll_target: f32,
     last_frame: Instant,
     frame_timer: bool,
     tracking_mouse: bool,
@@ -68,7 +78,23 @@ impl App {
         chrome_logic::button_at(position.0, position.1, self.client_w, self.scale)
     }
 
-    /// Advance the hover animations. Returns true while anything is still moving.
+    /// Height of one list row, and of the window the list scrolls in.
+    fn row_h(&self) -> f32 {
+        chrome_logic::row_height(self.scale)
+    }
+
+    fn view_h(&self) -> f32 {
+        chrome_logic::list_rect(self.client_w, self.client_h, self.scale).h()
+    }
+
+    /// Keep the scroll position valid after the window or the list changed size.
+    fn clamp_scroll(&mut self) {
+        let (count, row_h, view_h) = (self.folder.entries.len(), self.row_h(), self.view_h());
+        self.scroll = list_logic::clamp_scroll(self.scroll, count, row_h, view_h);
+        self.scroll_target = list_logic::clamp_scroll(self.scroll_target, count, row_h, view_h);
+    }
+
+    /// Advance the hover and scroll animations. Returns true while anything is still moving.
     fn step(&mut self) -> bool {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -81,6 +107,9 @@ impl App {
             if approach(&mut self.hover[button.index()], target, 18.0, dt) {
                 moving = true;
             }
+        }
+        if approach(&mut self.scroll, self.scroll_target, theme::SCROLL_RATE, dt) {
+            moving = true;
         }
         moving
     }
@@ -95,6 +124,8 @@ impl App {
             scale: self.scale,
             maximized: self.maximized,
             hover: self.hover,
+            folder: &self.folder,
+            scroll: self.scroll,
         };
         let (width, height) = (self.client_w as u32, self.client_h as u32);
         let result = self
@@ -127,8 +158,8 @@ fn with_state<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 // Start-up and message loop
 // ---------------------------------------------------------------------------------------------
 
-/// Create the window and run until it is closed.
-pub unsafe fn run() -> Result<()> {
+/// Create the window showing `folder` and run until it is closed.
+pub unsafe fn run(folder: Folder) -> Result<()> {
     let instance: HINSTANCE = GetModuleHandleW(PCWSTR::null())?.into();
     let class = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
@@ -196,6 +227,9 @@ pub unsafe fn run() -> Result<()> {
         mouse: None,
         pressed: None,
         hover: [0.0; 3],
+        folder,
+        scroll: 0.0,
+        scroll_target: 0.0,
         last_frame: Instant::now(),
         frame_timer: false,
         tracking_mouse: false,
@@ -250,13 +284,20 @@ unsafe extern "system" fn wnd_proc(
                 if width > 0 && height > 0 {
                     app.gfx.resize(width, height);
                 }
+                // A taller window can show more rows, which may leave the old position past the end.
+                app.clamp_scroll();
             });
             LRESULT(0)
         }
         WM_DPICHANGED => {
             let dpi = (wparam.0 & 0xFFFF) as u32;
             with_state(|app| {
-                app.scale = dpi as f32 / 96.0;
+                // Rows change size with the DPI; scale the position so the same row stays on top.
+                let new_scale = dpi as f32 / 96.0;
+                let ratio = new_scale / app.scale;
+                app.scroll *= ratio;
+                app.scroll_target *= ratio;
+                app.scale = new_scale;
                 if let Err(error) = app.gfx.set_dpi(dpi) {
                     log(&format!("font rebuild failed: {error}"));
                 }
@@ -292,6 +333,19 @@ unsafe extern "system" fn wnd_proc(
             });
             request_frame(hwnd);
             LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            // The wheel delta is the high word of WPARAM, signed, in multiples of 120.
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            on_wheel(hwnd, i32::from(delta));
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if on_key(hwnd, wparam.0 as u16) {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
         }
         WM_LBUTTONDOWN => {
             let position = mouse_position(lparam);
@@ -452,6 +506,42 @@ unsafe fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
         let _ = TrackMouseEvent(&mut track);
     }
     request_frame(hwnd);
+}
+
+/// Scroll the list with the wheel; the view eases to the new target.
+unsafe fn on_wheel(hwnd: HWND, delta: i32) {
+    with_state(|app| {
+        let (count, row_h, view_h) = (app.folder.entries.len(), app.row_h(), app.view_h());
+        app.scroll_target =
+            list_logic::wheel_target(app.scroll_target, delta, row_h, count, view_h);
+    });
+    request_frame(hwnd);
+}
+
+/// Scroll the list with the keyboard. Returns false for keys we don't use, so Windows still
+/// handles them (Alt+F4 and friends).
+unsafe fn on_key(hwnd: HWND, key: u16) -> bool {
+    let key = if key == VK_UP.0 {
+        ScrollKey::LineUp
+    } else if key == VK_DOWN.0 {
+        ScrollKey::LineDown
+    } else if key == VK_PRIOR.0 {
+        ScrollKey::PageUp
+    } else if key == VK_NEXT.0 {
+        ScrollKey::PageDown
+    } else if key == VK_HOME.0 {
+        ScrollKey::Home
+    } else if key == VK_END.0 {
+        ScrollKey::End
+    } else {
+        return false;
+    };
+    with_state(|app| {
+        let (count, row_h, view_h) = (app.folder.entries.len(), app.row_h(), app.view_h());
+        app.scroll_target = list_logic::key_target(key, app.scroll_target, row_h, count, view_h);
+    });
+    request_frame(hwnd);
+    true
 }
 
 unsafe fn run_button(hwnd: HWND, button: Button) {
