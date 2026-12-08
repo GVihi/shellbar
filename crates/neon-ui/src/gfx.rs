@@ -364,6 +364,7 @@ impl Canvas<'_> {
         self.rt.FillRectangle(&r.d2d(), self.solid(color, opacity));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn line(
         &self,
         x1: f32,
@@ -497,7 +498,7 @@ impl Canvas<'_> {
         let handle = icon.0 as isize;
         let mut cache = self.icons.borrow_mut();
 
-        let stale = cache.get(&key).map_or(true, |entry| entry.icon != handle);
+        let stale = cache.get(&key).is_none_or(|entry| entry.icon != handle);
         if stale {
             let bitmap = self.make_icon_bitmap(icon);
             cache.insert(
